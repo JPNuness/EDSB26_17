@@ -234,8 +234,52 @@ for a, b in high_pairs.index:
         f"{a} (|ρ| target = {target_rho[a]:.3f}) vs {b} (|ρ| target = {target_rho[b]:.3f}) -> drop {weaker}"
     )
 
+# %% [markdown]
+# The same check is done for the 20 **categorical features**. Spearman does not apply to unordered categories, so the association between
+# each pair is measured with **Cramér's V** (0 = independent, 1 = one variable fully determines the other), using the same 0.7 threshold
+# and the same rule (Cramér's V with the target as the measure of association).
+#
+
+
+# %%
+def cramers_v(x, y):
+    table = pd.crosstab(x, y)
+    chi2, p, _, _ = chi2_contingency(table)
+    return np.sqrt(chi2 / (table.values.sum() * (min(table.shape) - 1))), p
+
+
+cat_pairs = pd.Series(
+    {
+        (a, b): cramers_v(X_train[a], X_train[b])[0]
+        for i, a in enumerate(config.CATEGORICAL)
+        for b in config.CATEGORICAL[i + 1 :]
+    }
+).sort_values(ascending=False)
+
+cat_pairs.head(10).rename("cramers_v").to_frame()
+
+# %%
+target_v = {f: cramers_v(X_train[f], y_train)[0] for f in config.CATEGORICAL}
+
+for a, b in cat_pairs[cat_pairs >= 0.7].index:
+    if a in redundant or b in redundant:
+        continue
+    weaker = a if target_v[a] < target_v[b] else b
+    redundant.append(weaker)
+    print(f"{a} vs {b} -> drop {weaker}")
+
+print(f"Categorical pairs with V ≥ 0.7: {(cat_pairs >= 0.7).sum()} of {len(cat_pairs)}")
+
+# %% [markdown]
+# No pair of categorical features reaches the threshold. The strongest association is between `admission_type` and `admission_source`
+# (V ≈ 0.52), which is expected: emergency admissions mostly come from the emergency room, and the `Unknown` values often coincide. It is a
+# moderate association, not full redundancy, so both are kept at this stage.
+#
+
+# %%
 after_redundancy = [f for f in config.FINAL_FEATURES if f not in redundant]
-print(f"\nFeatures left: {len(after_redundancy)}")
+print(f"Dropped as redundant: {redundant}")
+print(f"Features left: {len(after_redundancy)}")
 
 # %% [markdown]
 # ### 3. Univariate relevance
@@ -255,12 +299,6 @@ print(f"\nFeatures left: {len(after_redundancy)}")
 
 
 # %%
-def cramers_v(x, y):
-    table = pd.crosstab(x, y)
-    chi2, p, _, _ = chi2_contingency(table)
-    return np.sqrt(chi2 / (table.values.sum() * (min(table.shape) - 1))), p
-
-
 rows = []
 for feature in after_redundancy:
     if feature in config.CATEGORICAL:
