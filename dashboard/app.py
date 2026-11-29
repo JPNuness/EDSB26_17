@@ -22,6 +22,15 @@ from director_dashboard import (
 )
 from history_data import load_history, replace_history
 from prediction_workflow import generate_batch, predict_unassessed, toggle_actual
+from clinician_dashboard import (
+    FORM_FIELDS,
+    MEDICATION_FIELDS,
+    autofill_form,
+    build_clinician_form,
+    new_draft,
+    register_encounter,
+    review_form,
+)
 
 ROOT = Path(__file__).resolve().parent
 PROJECT_ROOT = ROOT.parent
@@ -34,6 +43,7 @@ CSS = """
 .chart-note {font-size: .86rem; min-height: 32px;}
 .compact-note p {margin: 2px 0; font-size: .88rem;}
 #scenario-note {border-left: 3px solid #c88c15; padding-left: 10px;}
+.administrative {border-left: 3px solid #2a78d6 !important;}
 .planning-table {overflow-x: auto;}
 .planning-table table {width: 100%; border-collapse: collapse; font-size: .88rem;}
 .planning-table td, .planning-table th {text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border-color-primary);}
@@ -150,6 +160,54 @@ def change_reference(history, reference):
         return gr.skip(), "Enter a valid demo reference date in YYYY-MM-DD format."
 
 
+def fill_clinician_form():
+    try:
+        draft, values = autofill_form()
+        return (
+            draft,
+            *[values[column] for column in FORM_FIELDS],
+            "Historical demonstration encounter copied. Review/edit the fields, then Submit. Nothing has been submitted or predicted.",
+            gr.update(interactive=True),
+        )
+    except Exception as error:
+        return (
+            *[gr.skip() for _ in range(1 + len(FORM_FIELDS))],
+            f"Auto-fill failed: {error}. Existing form and population retained.",
+            gr.skip(),
+        )
+
+
+def clear_clinician_form():
+    return (new_draft(), *[None for _ in FORM_FIELDS], "", gr.update(interactive=True))
+
+
+def submit_clinician_form(
+    current, draft, metrics, reference, demographic, *values, predictor=None
+):
+    try:
+        updated, submitted = register_encounter(
+            current, draft, dict(zip(FORM_FIELDS, values)), predictor
+        )
+        flag = bool(updated.predictions.iloc[-1])
+        result = (
+            "Flagged for early readmission"
+            if flag
+            else "Not flagged for early readmission"
+        )
+        message = f"Encounter registered. Simulated result: {result}. Actual outcome remains unknown. Use Clear Form or Auto-fill for another encounter."
+        rendered = render_dashboard(
+            updated, metrics, reference, demographic, "Clinician demo encounter added."
+        )
+        return (*rendered, submitted, message, gr.update(interactive=False))
+    except Exception as error:
+        return (
+            *failed_operation(current, gr.skip()),
+            gr.skip(),
+            f"Encounter not submitted: {error}",
+            gr.skip(),
+        )
+
+
 def create_app(default_history=DEFAULT_HISTORY):
     reference_date = datetime.now(ZoneInfo("Europe/Lisbon")).date().isoformat()
     with gr.Blocks(
@@ -254,9 +312,7 @@ def create_app(default_history=DEFAULT_HISTORY):
                         "No future patient inflow, beds, staff-hours, treatment effect or model probability is inferred here."
                     )
             with gr.Tab("Clinician dashboard"):
-                pass
-            with gr.Tab("Operational worklist"):
-                pass
+                clinician = build_clinician_form()
         outputs = [
             history,
             summary,
@@ -269,6 +325,63 @@ def create_app(default_history=DEFAULT_HISTORY):
             demographic_plot,
             demographic_status,
         ]
+        if clinician is not None:
+            form_inputs = [clinician["fields"][column] for column in FORM_FIELDS]
+            form_outputs = [
+                clinician["draft"],
+                *form_inputs,
+                clinician["status"],
+                clinician["submit"],
+            ]
+            clinician["autofill"].click(
+                fill_clinician_form,
+                outputs=form_outputs,
+                api_name=False,
+                concurrency_id="director_state",
+                concurrency_limit=1,
+            )
+            clinician["clear"].click(
+                clear_clinician_form,
+                outputs=form_outputs,
+                api_name=False,
+                concurrency_id="director_state",
+                concurrency_limit=1,
+            )
+            clinician["none"].click(
+                lambda: ["No"] * len(MEDICATION_FIELDS),
+                outputs=[clinician["fields"][column] for column in MEDICATION_FIELDS],
+                api_name=False,
+                concurrency_id="director_state",
+                concurrency_limit=1,
+            )
+            clinician["review"].click(
+                review_form,
+                inputs=[clinician["draft"], *form_inputs],
+                outputs=clinician["status"],
+                api_name=False,
+                concurrency_id="director_state",
+                concurrency_limit=1,
+            )
+            clinician["submit"].click(
+                submit_clinician_form,
+                inputs=[
+                    history,
+                    clinician["draft"],
+                    metrics,
+                    reference,
+                    demographic,
+                    *form_inputs,
+                ],
+                outputs=[
+                    *outputs,
+                    clinician["draft"],
+                    clinician["status"],
+                    clinician["submit"],
+                ],
+                api_name=False,
+                concurrency_id="director_state",
+                concurrency_limit=1,
+            )
         metrics.change(
             bulk_chart,
             inputs=[history, metrics],

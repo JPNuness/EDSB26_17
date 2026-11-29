@@ -35,6 +35,41 @@ pipeline/adapter or explicitly reject raw inputs without changing the session.
 Mixed raw/processed batches may contain missing feature values after concatenation;
 their real-model handling must also be explicitly validated or rejected.
 
+## Clinician input boundary
+
+The Clinician Dashboard is now implemented and the worklist tab is removed.
+Registration uses the same predictor, row-alignment checks and shared session
+append path as batch simulation. No change was made to the random prediction rule.
+
+Clinician values first reconstruct a raw-format record. `clean_data`, `add_features`
+and `make_features` apply the existing fixed mappings and feature calculations.
+The legacy cleaning helper requires an outcome to generate its training target;
+the registration adapter supplies an empty placeholder only inside that helper
+and immediately discards its generated target. No target or outcome enters the
+prediction frame or is stored as a known negative for the new encounter.
+
+There is no saved fitted scaler/encoder artifact in this repository. Clinician
+rows therefore use the **named, unscaled FINAL_FEATURES** boundary, marked as
+`kind="prepared"`, rather than pretending to be an already-scaled one-hot matrix.
+Input cells are stored as strings like CSV imports. The random predictor accepts
+this frame unchanged. The real-model adapter must apply the original fitted
+preprocessor/feature selection to prepared rows and skip that transformation for
+the already-transformed processed CSVs. Validate or reject mixed inputs explicitly.
+Do not fit/reconstruct learned transforms at app startup or during submission.
+
+Reviewed source fields are kept as `demo_input__*` metadata and readable chart
+fields as `demo_*`; both prefixes are excluded by `model_inputs`. IDs are generated,
+`diabetesMed` and aggregate/ordinal/grouped features are derived, and constant
+source medications are assigned their known Not prescribed values. The source
+treatment-change field is retained separately from dosage-change counts.
+
+Draft state is independent of population state. Auto-fill and Review do not predict
+or append. A successful submission marks the draft submitted and disables the
+button; duplicate encounter IDs are also rejected by the shared append helper.
+Failures leave the old population, predictions and editable draft intact. Clear
+Form starts a new draft without clearing the population. Each form represents a
+new simulated patient, not a link to an existing real patient record.
+
 ## Output contract
 
 - Return a `pandas.Series` of boolean or binary 0/1 flags, with exactly the input
@@ -76,11 +111,11 @@ have no clinical, probability, calibration or forecast interpretation.
 ## Reusable session workflow
 
 `prediction_workflow.predict_unassessed` calls the predictor only for encounters
-with missing predictions. `generate_batch` samples processed profiles, assigns
-non-conflicting simulated IDs, removes outcomes and predicts only the new batch.
-Both return new `HistoryDataset` objects and preserve the prior object on failure.
-`toggle_actual` changes visibility independently. These functions do not depend
-on Gradio and can serve a later Clinician Dashboard without implementing one now.
+with missing predictions. `add_incoming` removes outcomes, validates encounter
+identity, predicts only new rows and appends them without changing existing rows.
+Both clinical registration and `generate_batch` use this shared function. These
+operations return new `HistoryDataset` objects and preserve the prior object on
+failure. `toggle_actual` changes visibility independently.
 
 The current simulation source is explicitly `data/processed/test_sample.csv`.
 Each generated encounter represents a distinct simulated patient. Sampling with
@@ -98,4 +133,5 @@ labels only. No event timestamps, calibrated expected returns or resource foreca
 are derived from binary flags or observed labels. A calendar forecast requires a
 separate supported timing/cohort contract. Follow-up effectiveness is not established
 by observed readmissions; questionnaires, retries, closure and weighted capacity
-remain deferred. Clinician Dashboard and Operational Worklist remain empty.
+remain deferred. The Clinician Dashboard registers academic demo encounters; the
+Operational Worklist is removed. No clinical recommendation is made.

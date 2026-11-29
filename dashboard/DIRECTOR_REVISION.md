@@ -1,5 +1,39 @@
 # Director dashboard revision notes
 
+## Clinician extension - 2026-11-29
+
+The application now has two dashboards: Director and Clinician. The worklist
+tab is removed. Clinician registration uses 44 editable source fields across
+eight compact sections, with labelled administrative information and clinical
+results grouped by when they become available. Source mapping/category options
+come from the raw CSV and IDS_mapping.csv. Auto-fill copies a single eligible
+raw encounter into a new draft; no prediction or population change occurs.
+
+Submission validates, applies existing fixed cleaning/feature functions, and
+calls the unchanged simulated predictor through the same shared append helper
+used by batch generation. Prior labels and predictions are preserved. Actual
+outcomes for new encounters stay unknown. Successful drafts cannot be submitted
+twice, and Clear Form starts another draft without clearing the Director.
+
+No fitted learned preprocessor artifact is present. Clinical records therefore
+use named, unscaled features for the random demo; no transformations are fitted
+or approximated. MODEL_HANDOVER.md documents the required real-model boundary.
+No source data, shared environment, dependencies or preprocessing were changed.
+
+Verification: 38 baseline tests passed; the expanded suite passed all 52 tests.
+The checks include source-field coverage, mapping round trips, consistent
+auto-fill, manual edits, fixed preprocessing equivalence, model input/output,
+duplicate/failure protection, accumulation, unknown outcomes and independent
+Gradio sessions exercising both dashboards. Existing Director CSV/batch tests
+continue to pass. A fresh startup returned HTTP 200 and its configuration had
+exactly two tabs and 44 blank clinical controls. Visual browser inspection was
+unavailable. The temporary local test server was stopped after verification.
+Source raw/processed CSVs and preprocessing script hashes remained unchanged.
+Windows event-loop ResourceWarnings persisted from the baseline; assertions pass.
+
+Current instructions are in README.md and ../README.md. Earlier empty-clinician
+and worklist descriptions below are historical. No commit, push or deployment.
+
 ## Current revision - 2026-11-29
 
 The Director now supports saved, explicitly simulated early predictions, optional

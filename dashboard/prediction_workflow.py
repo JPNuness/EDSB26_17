@@ -1,4 +1,4 @@
-"""Session-only encounter operations, reusable by a future clinician interface.
+"""Shared session-only encounter operations for Director and Clinician dashboards.
 
 Functions return new state; an exception leaves the caller's state untouched.
 There are no file writes, Gradio imports, fitted models or global populations.
@@ -39,6 +39,56 @@ def toggle_actual(history):
     return replace(history, show_actual=not history.show_actual)
 
 
+def add_incoming(
+    current,
+    rows,
+    kind="processed",
+    source="Simulated incoming encounters",
+    predictor=None,
+):
+    """Predict only new encounters, then atomically append to the shared population."""
+    rows = rows.drop(
+        columns=[
+            c
+            for c in rows
+            if c in {"readmitted", "readmitted_30d"}
+            or c.startswith(("predict", "actual_", "outcome", "_"))
+        ]
+    ).copy()
+    if (
+        rows.empty
+        or "encounter_id" not in rows
+        or rows["encounter_id"].duplicated().any()
+    ):
+        raise ValueError("Incoming encounters must have unique encounter identifiers.")
+    if (
+        current is not None
+        and "encounter_id" in current.rows
+        and rows["encounter_id"].isin(current.rows["encounter_id"]).any()
+    ):
+        raise ValueError("This encounter has already been submitted. Start a new form.")
+    start = len(current.rows) if current is not None else 0
+    rows.index = pd.RangeIndex(start, start + len(rows))
+    new = HistoryDataset(source, "", rows, kind)
+    new = replace(new, simulated=pd.Series(True, index=rows.index))
+    new = predict_unassessed(new, predictor)
+    if current is None:
+        return new
+    return HistoryDataset(
+        source=(
+            current.source
+            if current.simulated.any()
+            else f"{current.source} + demo encounters"
+        ),
+        sha256=current.sha256,
+        rows=pd.concat([current.rows, new.rows]),
+        kind=current.kind if current.kind == new.kind else "mixed",
+        predictions=pd.concat([current.predictions, new.predictions]),
+        simulated=pd.concat([current.simulated, new.simulated]),
+        show_actual=current.show_actual,
+    )
+
+
 def generate_batch(current, source, size=20, rng=None, predictor=None):
     """Sample processed profiles, remove outcomes, assign new IDs, predict new rows.
 
@@ -56,14 +106,6 @@ def generate_batch(current, source, size=20, rng=None, predictor=None):
         raise ValueError("Incoming simulation requires a nonempty processed sample.")
     rng = rng if rng is not None else random.SystemRandom()
     batch = source.rows.iloc[rng.choices(range(len(source.rows)), k=int(size))].copy()
-    batch = batch.drop(
-        columns=[
-            c
-            for c in batch
-            if c in {"readmitted", "readmitted_30d"}
-            or c.startswith(("predict", "actual_", "outcome", "_"))
-        ]
-    )
     # Prefixes distinguish synthetic identities from numeric source identifiers.
     existing_ids = set()
     if current is not None:
@@ -78,23 +120,4 @@ def generate_batch(current, source, size=20, rng=None, predictor=None):
             break
     batch["encounter_id"] = encounters
     batch["patient_nbr"] = patients
-    start = len(current.rows) if current is not None else 0
-    batch.index = pd.RangeIndex(start, start + len(batch))
-    new = HistoryDataset("Simulated incoming encounters", "", batch, "processed")
-    new = replace(new, simulated=pd.Series(True, index=batch.index))
-    new = predict_unassessed(new, predictor)
-    if current is None:
-        return new
-    return HistoryDataset(
-        source=(
-            current.source
-            if current.simulated.any()
-            else f"{current.source} + simulated intake"
-        ),
-        sha256=current.sha256,
-        rows=pd.concat([current.rows, new.rows]),
-        kind=current.kind if current.kind == new.kind else "mixed",
-        predictions=pd.concat([current.predictions, new.predictions]),
-        simulated=pd.concat([current.simulated, new.simulated]),
-        show_actual=current.show_actual,
-    )
+    return add_incoming(current, batch, predictor=predictor)

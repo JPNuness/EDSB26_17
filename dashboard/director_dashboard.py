@@ -174,6 +174,8 @@ def demographics_chart(history, demographic):
         labels = [c.removeprefix("demo_medication__") for c in columns]
         groups = [rows[c].eq("1") for c in columns]
         note = "Medication groups overlap; each bar counts encounters with that medication."
+        if rows[columns].isna().any().any():
+            note += " Some encounters lack medication detail; counts cover recorded fields only."
     elif demographic == "Lab tests":
         if not {"demo_max_glu_serum", "demo_A1Cresult"} <= set(rows):
             return None, "Lab-test detail is not present in this CSV."

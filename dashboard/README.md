@@ -1,7 +1,8 @@
-# Director dashboard classroom demonstration
+# Director and Clinician classroom demonstration
 
 Updated 2026-11-29. Gradio, pandas and Plotly are retained. All encounter state
-belongs to the current browser session. Clinician and worklist tabs remain empty.
+belongs to the current browser session, shared between Director and Clinician.
+The Operational Worklist tab has been removed.
 
 ## Launch
 
@@ -62,6 +63,63 @@ historical rows still awaiting prediction remain pending until Predict is clicke
 Each generated encounter represents a new simulated patient, even when profiles
 repeat. This is a classroom simulation, not a patient arrival forecast.
 
+## Clinician registration presentation
+
+1. Clear the Director, then open **Clinician dashboard**. The form starts blank.
+2. Click **Auto-fill Patient Information**. It copies all editable fields from
+   one eligible raw encounter, assigns new demo identifiers, and leaves the
+   Director population and predictions untouched.
+3. Inspect/edit the sections, then optionally click **Review Encounter**. Review
+   validates the entries without calling the model. The clinical code dropdowns
+   are searchable and show the project's diagnosis group alongside the ICD-9 code.
+4. Click **Submit Patient Encounter**. One prediction is saved through the same
+   prediction/accumulation functions used by incoming batches. Switch to Director
+   to see the encounter in blue, and red if its simulated early flag is positive.
+5. Start a new draft with Auto-fill or **Clear Form** and submit another encounter.
+   Existing encounters and predictions remain unchanged. Submission is disabled
+   after success; repeated requests for the same encounter are also rejected on
+   the server. Editing an already-submitted form does not create a new encounter.
+
+Clear Form resets only the inputs, review/submission feedback and draft identifier.
+Director Clear Dashboard still clears the population only; start a new clinician
+draft before submitting again. Imports still replace the shared population.
+Both dashboards operate in the same browser session; another session is independent.
+
+The eight sections follow demographics, admission, prior-year visits, diagnoses,
+labs, treatment, completed stay/discharge, and review/submission. Administrative
+sections are labelled and marked in blue; detail sections are collapsed to keep
+the form compact. All values remain editable after auto-fill. Numeric counts and
+medication statuses must be completed explicitly; blanks are not silently zero or
+Not prescribed. A medication shortcut explicitly sets all listed drugs to Not
+prescribed. Unknown demographics/diagnoses and tests not measured have separate
+source-compatible options. Expired/hospice dispositions remain excluded by the
+existing preprocessing; submission fails clearly without changing the population.
+
+Manual fields cover the source dataset except:
+
+| Source information | Handling |
+| --- | --- |
+| Encounter/patient identifiers | Generated automatically; each new draft represents a new demo patient |
+| Future readmission outcome | Never requested or copied; remains unknown |
+| Any diabetes medication prescribed (`diabetesMed`) | Derived from individual medication statuses; verified equivalent in the raw data |
+| `examide`, `citoglipton` | Constant Not prescribed in the source and dropped by existing preprocessing |
+| Prior-visit/medication/change totals, age ordinal, diagnosis groups, encoding/scaling | Derived by code, never requested as extra manual model inputs |
+
+The separate treatment-change question is retained: it includes changes of drug
+as well as dosage, and cannot be derived exactly from the drug dosage fields.
+Total recorded diagnoses and all-medication counts are also retained, since the
+dataset lists only three diagnosis codes and individual diabetes drugs.
+Weight is captured for source coverage but dropped from model input by the
+existing preprocessing. Reviewed source values remain session metadata.
+
+The supplied payer dictionary does not expand every abbreviation; unexpanded
+categories are clearly labelled Other recorded payer with their original token.
+Diagnosis choices show source codes and project groups, not invented detailed
+diagnosis descriptions. The field meanings were checked against the
+[UCI catalogue](https://archive.ics.uci.edu/dataset/296/diabetes-130-us-hospitals-for-years-1999-2008)
+and [the original study's Table 1](https://pmc.ncbi.nlm.nih.gov/articles/PMC3996476/#tab1).
+The raw catalogue is cached read-only until server restart; it is not a session population.
+
 ## Input, state and limitations
 
 - Raw imports support the original 50 columns; the outcome column may be absent.
@@ -98,6 +156,7 @@ repeat. This is a classroom simulation, not a patient arrival forecast.
 | `history_data.py` | Read-only CSV import, population, hidden outcomes and saved predictions |
 | `predict_model.py` | Feature boundary and replaceable independent simulated predictor |
 | `prediction_workflow.py` | Predict pending encounters, toggle actuals and append simulated batches |
+| `clinician_dashboard.py` | Source-compatible registration controls, draft validation, fixed preprocessing and clinician submission |
 | `director_dashboard.py` | Plotly grouped bars, safe summaries and unchanged scenario windows |
 
 ```powershell
@@ -106,5 +165,6 @@ repeat. This is a classroom simulation, not a patient arrival forecast.
 
 Tests use controlled randomness and cover both presentation workflows, CSV
 regressions, unknown outcomes, prediction persistence/alignment, failed operations,
-clearing and independent Gradio sessions. See [the model handover](../MODEL_HANDOVER.md)
+clearing, form coverage/mappings, manual edits, duplicate protection and independent
+Gradio sessions. See [the model handover](../MODEL_HANDOVER.md)
 for the replacement contract. No trained model is fitted, evaluated or deployed.

@@ -49,7 +49,7 @@ IDS_MAPPING_FILE=IDS_mapping.csv
 
 If your files have different names, use those names instead. If you edit `.env` while a notebook is open, restart its kernel before rerunning cells so the updated values are loaded.
 
-## Director dashboard
+## Director and Clinician dashboards
 
 From the project root, use the existing environment:
 
@@ -68,8 +68,26 @@ For simulated intake, clear the dashboard, expand **Simulate Incoming Patients**
 and generate two batches of 20: the population grows to 40 with automatic
 predictions and unknown outcomes. Data and predictions stay in session memory.
 The temporary model draws a random number per encounter and flags draws strictly
-below 0.2; it has no clinical or calendar-forecast validity. Clinician and worklist
-tabs remain empty.
+below 0.2; it has no clinical or calendar-forecast validity. The Operational
+Worklist tab has been removed.
+
+For the clinician demonstration:
+
+1. Clear the Director Dashboard, then open **Clinician dashboard**.
+2. Click **Auto-fill Patient Information** to copy one eligible historical
+   encounter into an editable form. Auto-fill does not submit or predict.
+3. Expand the administrative/clinical sections, optionally edit fields, and
+   click **Review Encounter**, then **Submit Patient Encounter**.
+4. Return to the Director: the new encounter is blue and its simulated early
+   flag appears in red if positive. Its actual outcome is unknown; it adds no yellow.
+5. Use **Clear Form** or Auto-fill to start a second encounter and submit again.
+   Both encounters accumulate. Clear Form never clears the Director population.
+
+The form reuses the original category mappings and the project's fixed cleaning
+and feature rules. No fitted scaler/encoder artifact is available, so these new
+clinical inputs remain unscaled named features for the existing random model.
+No preprocessing or model is fitted during registration. Real-model integration
+must supply the fitted transformation for this input boundary.
 
 Run the acceptance checks with:
 
@@ -80,8 +98,9 @@ Run the acceptance checks with:
 See [dashboard instructions](dashboard/README.md) and
 [model replacement contract](MODEL_HANDOVER.md). Processed CSVs are ignored by
 Git: each colleague must generate/provide `data/processed/test_sample.csv`
-using the existing preprocessing and demo-sample steps. No sample data is
-silently substituted if it is missing.
+using the existing preprocessing and demo-sample steps. Clinician registration
+also needs the configured raw CSV and `data/raw/IDS_mapping.csv`. No sample data
+is silently substituted if it is missing.
 
 ## Notebooks
 
