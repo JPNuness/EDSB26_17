@@ -30,6 +30,18 @@ INTEGER_COLUMNS = (
     "number_diagnoses",
 )
 OUTCOMES = ("<30", ">30", "NO")
+UNKNOWN_OUTCOMES = (
+    "",
+    "?",
+    "Unknown",
+    "unknown",
+    "NA",
+    "N/A",
+    "nan",
+    "None",
+    "null",
+    "NULL",
+)
 
 
 @dataclass
@@ -38,19 +50,51 @@ class HistoryDataset:
     sha256: str
     rows: pd.DataFrame
     kind: str = "raw"
+    predictions: pd.Series | None = None
+    simulated: pd.Series | None = None
+    show_actual: bool = False
+
+    def __post_init__(self):
+        # Missing predictions/outcomes are never negative flags. State is per session.
+        if self.predictions is None:
+            self.predictions = pd.Series(pd.NA, index=self.rows.index, dtype="boolean")
+        if self.simulated is None:
+            self.simulated = pd.Series(False, index=self.rows.index, dtype=bool)
+
+    @property
+    def actual_early(self):
+        result = pd.Series(pd.NA, index=self.rows.index, dtype="boolean")
+        if "readmitted" in self.rows:
+            result = (
+                self.rows["readmitted"]
+                .map({"<30": True, ">30": False, "NO": False})
+                .astype("boolean")
+            )
+        if "readmitted_30d" in self.rows:
+            processed = (
+                self.rows["readmitted_30d"]
+                .map({"1": True, "0": False})
+                .astype("boolean")
+            )
+            result = processed.combine_first(result)
+        return result.mask(self.simulated, pd.NA)
 
     @property
     def summary(self):
+        patients = None
+        if (
+            "patient_nbr" in self.rows
+            and self.rows["patient_nbr"].notna().all()
+            and self.rows["patient_nbr"].ne("").all()
+        ):
+            patients = int(self.rows["patient_nbr"].nunique())
         if self.kind == "processed":
-            labels = self.rows["readmitted_30d"].value_counts()
+            labels = self.rows.get(
+                "readmitted_30d", pd.Series(dtype=str)
+            ).value_counts()
             label_counts = labels.to_dict()
             positive = int(label_counts.get("1", 0))
             negative = int(label_counts.get("0", 0))
-            patients = (
-                int(self.rows["patient_nbr"].nunique())
-                if "patient_nbr" in self.rows.columns
-                else None
-            )
             return {
                 "encounters": len(self.rows),
                 "patients": patients,
@@ -59,10 +103,10 @@ class HistoryDataset:
                 "NO": negative,
                 "processed": True,
             }
-        labels = self.rows["readmitted"].value_counts()
+        labels = self.rows.get("readmitted", pd.Series(dtype=str)).value_counts()
         return {
             "encounters": len(self.rows),
-            "patients": self.rows["patient_nbr"].nunique(),
+            "patients": patients,
             **{label: int(labels.get(label, 0)) for label in OUTCOMES},
         }
 
@@ -79,9 +123,15 @@ def load_history(path):
         header = next(reader, [])
         if len(header) != len(set(header)):
             raise ValueError("CSV contains duplicate column names.")
-        if "readmitted_30d" in header:
+        processed = "readmitted_30d" in header or (
+            "age_ordinal" in header
+            and any(column.startswith("race_") for column in header)
+        )
+        if processed:
             if len(header) < 2:
-                raise ValueError("The processed CSV must contain features and readmitted_30d.")
+                raise ValueError(
+                    "The processed CSV must contain features and readmitted_30d."
+                )
             for number, row in enumerate(reader, start=2):
                 if len(row) != len(header):
                     raise ValueError(
@@ -92,15 +142,30 @@ def load_history(path):
             )
             if frame.empty:
                 raise ValueError("The CSV has column names but no sample rows.")
-            if not frame["readmitted_30d"].isin(("0", "1")).all():
-                raise ValueError("readmitted_30d must contain only 0 or 1.")
+            if (
+                "readmitted_30d" in frame
+                and not frame["readmitted_30d"]
+                .isin(("0", "1", *UNKNOWN_OUTCOMES))
+                .all()
+            ):
+                raise ValueError(
+                    "readmitted_30d must contain 0, 1 or an unknown value."
+                )
+            if "encounter_id" in frame and (
+                frame["encounter_id"].eq("").any()
+                or frame["encounter_id"].duplicated().any()
+            ):
+                raise ValueError("Encounter identifiers must be present and unique.")
             return HistoryDataset(
                 path.name,
                 hashlib.sha256(content).hexdigest(),
                 frame,
                 "processed",
             )
-        if set(header) != set(EXPECTED_COLUMNS):
+        if set(header) not in (
+            set(EXPECTED_COLUMNS),
+            set(EXPECTED_COLUMNS) - {"readmitted"},
+        ):
             missing = sorted(set(EXPECTED_COLUMNS) - set(header))
             extra = sorted(set(header) - set(EXPECTED_COLUMNS))
             raise ValueError(
@@ -121,7 +186,7 @@ def load_history(path):
     if frame.empty:
         raise ValueError("The CSV has column names but no encounter rows.")
     # Reordered valid headers are accepted; stored fields have the source schema order.
-    frame = frame[EXPECTED_COLUMNS]
+    frame = frame.reindex(columns=EXPECTED_COLUMNS, fill_value="")
     for column in INTEGER_COLUMNS:
         if not frame[column].str.fullmatch(r"[0-9]+").all():
             raise ValueError(
@@ -129,8 +194,8 @@ def load_history(path):
             )
     if frame["encounter_id"].duplicated().any():
         raise ValueError("Duplicate encounter_id values need correction before import.")
-    if not frame["readmitted"].isin(OUTCOMES).all():
-        raise ValueError("readmitted must contain the unchanged labels <30, >30 or NO.")
+    if not frame["readmitted"].isin((*OUTCOMES, *UNKNOWN_OUTCOMES)).all():
+        raise ValueError("readmitted must contain <30, >30, NO or an unknown value.")
     return HistoryDataset(path.name, hashlib.sha256(content).hexdigest(), frame)
 
 

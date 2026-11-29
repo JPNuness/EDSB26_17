@@ -1,7 +1,8 @@
-"""Compact Gradio 5 application. Use the separate .venv-gradio interpreter."""
+"""Compact Gradio dashboard application."""
 
 import argparse
 from datetime import datetime
+import inspect
 import os
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -19,7 +20,8 @@ from director_dashboard import (
     planning_table_html,
     summary_html,
 )
-from history_data import replace_history
+from history_data import load_history, replace_history
+from prediction_workflow import generate_batch, predict_unassessed, toggle_actual
 
 ROOT = Path(__file__).resolve().parent
 PROJECT_ROOT = ROOT.parent
@@ -36,15 +38,16 @@ CSS = """
 .planning-table table {width: 100%; border-collapse: collapse; font-size: .88rem;}
 .planning-table td, .planning-table th {text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border-color-primary);}
 """
+APPEARANCE = {
+    "css": CSS,
+    "theme": gr.themes.Soft(
+        primary_hue="teal", font=["Segoe UI", "Arial", "sans-serif"]
+    ),
+}
 
 
-def refresh_history(
-    path, current, metrics, reference, demographic=DEMOGRAPHIC_OPTIONS[0]
-):
-    """Session-only replacement. Failed imports cannot erase a valid snapshot."""
-    # Validate the scenario first, so an invalid date cannot partially replace data.
-    planning_rows(current, reference)
-    history, message = replace_history(path, current)
+def render_dashboard(history, metrics, reference, demographic, message=""):
+    """Render saved state; rendering never calls the prediction model."""
     chart, chart_status = bulk_chart(history, metrics)
     early_chart, early_status = early_readmission_chart(history)
     demographic_plot, demographic_status = demographics_chart(history, demographic)
@@ -62,6 +65,84 @@ def refresh_history(
     )
 
 
+def failed_operation(current, message):
+    # Preserve every valid view and its state if loading, prediction or rendering fails.
+    return (current, gr.skip(), message, *[gr.skip() for _ in range(7)])
+
+
+def refresh_history(
+    path, current, metrics, reference, demographic=DEMOGRAPHIC_OPTIONS[0]
+):
+    try:
+        planning_rows(current, reference)
+        history, message = replace_history(path, current)
+        return render_dashboard(history, metrics, reference, demographic, message)
+    except Exception as error:
+        return failed_operation(
+            current, f"Import failed: {error}. Previous session retained."
+        )
+
+
+def predict_current(current, metrics, reference, demographic, predictor=None):
+    try:
+        updated = predict_unassessed(current, predictor)
+        return render_dashboard(
+            updated,
+            metrics,
+            reference,
+            demographic,
+            "Simulated predictions saved. Existing predictions retained.",
+        )
+    except Exception as error:
+        return failed_operation(
+            current, f"Prediction failed: {error}. Previous session retained."
+        )
+
+
+def toggle_actual_current(current, metrics, reference, demographic):
+    try:
+        updated = toggle_actual(current)
+        message = (
+            "Actual outcome display enabled."
+            if updated.show_actual
+            else "Actual outcomes hidden."
+        )
+        return render_dashboard(updated, metrics, reference, demographic, message)
+    except Exception as error:
+        return failed_operation(current, f"Display unchanged: {error}")
+
+
+def generate_incoming(
+    size,
+    current,
+    metrics,
+    reference,
+    demographic,
+    source_path=DEFAULT_HISTORY,
+    rng=None,
+    predictor=None,
+):
+    try:
+        source = load_history(source_path)
+        updated = generate_batch(current, source, size, rng, predictor)
+        return render_dashboard(
+            updated,
+            metrics,
+            reference,
+            demographic,
+            f"Added {int(size):,} simulated encounters with automatic simulated predictions.",
+        )
+    except Exception as error:
+        return failed_operation(
+            current, f"Batch generation failed: {error}. Previous session retained."
+        )
+
+
+def clear_dashboard():
+    # Clear even if the reference-date field currently contains invalid text.
+    return (None, summary_html(None), "", None, "", None, "", "", None, "", None, "")
+
+
 def change_reference(history, reference):
     try:
         return planning_table_html(history, reference), ""
@@ -69,25 +150,13 @@ def change_reference(history, reference):
         return gr.skip(), "Enter a valid demo reference date in YYYY-MM-DD format."
 
 
-def request_forecast(history):
-    if history is None:
-        return "Load a CSV first. No forecast has been calculated."
-    return (
-        "Forecasting is not connected yet. No patient-level predictions have "
-        "been calculated."
-    )
-
-
 def create_app(default_history=DEFAULT_HISTORY):
     reference_date = datetime.now(ZoneInfo("Europe/Lisbon")).date().isoformat()
     with gr.Blocks(
         title="Diabetes readmission · Director",
-        css=CSS,
         analytics_enabled=False,
-        theme=gr.themes.Soft(
-            primary_hue="teal", font=["Segoe UI", "Arial", "sans-serif"]
-        ),
         fill_width=True,
+        **(APPEARANCE if "theme" in inspect.signature(gr.Blocks).parameters else {}),
     ) as demo:
         gr.Markdown("# Diabetes hospital readmission", elem_id="app-heading")
         history = gr.State(None)
@@ -102,7 +171,7 @@ def create_app(default_history=DEFAULT_HISTORY):
                 with gr.Accordion("Load CSV / scenario date", open=False):
                     with gr.Row():
                         upload = gr.File(
-                            label="Replacement CSV · same 50 columns",
+                            label="Replacement CSV · raw or processed format",
                             file_types=[".csv"],
                             type="filepath",
                             height=80,
@@ -113,17 +182,27 @@ def create_app(default_history=DEFAULT_HISTORY):
                                 label="Demo reference date A · YYYY-MM-DD",
                             )
                             reload = gr.Button("Load test_sample.csv", size="sm")
-                    import_status = gr.Markdown("", elem_classes="compact-note")
                     reference_status = gr.Markdown("", elem_classes="compact-note")
                     gr.Markdown(
                         "Imports replace this session's batch. The source file is read only; "
                         "the demo date changes window labels only. The processed test sample "
-                        "uses its readmitted_30d target.",
+                        "keeps its readmitted_30d outcomes hidden until explicitly requested.",
                         elem_classes="compact-note",
                     )
                 metrics = gr.CheckboxGroup(
                     list(METRICS), value=DEFAULT_METRICS, label="Batch measures"
                 )
+                with gr.Row():
+                    estimate = gr.Button(
+                        "Predict Readmission in Less Than 30 Days", variant="primary"
+                    )
+                    actual = gr.Button("Actual Readmissions")
+                    clear = gr.Button("Clear Dashboard")
+                gr.Markdown(
+                    "**SIMULATED MODEL · classroom demonstration only.** Random flags are not clinically valid predictions or calendar forecasts.",
+                    elem_classes="compact-note",
+                )
+                import_status = gr.Markdown("", elem_classes="compact-note")
                 with gr.Row():
                     with gr.Column(scale=1, min_width=400):
                         gr.Markdown("### Loaded batch · assumed previous 30 days")
@@ -132,17 +211,12 @@ def create_app(default_history=DEFAULT_HISTORY):
                             "Awaiting CSV.", elem_classes="chart-note"
                         )
                     with gr.Column(scale=1, min_width=320):
-                        gr.Markdown("### Early readmissions · sample and forecast")
+                        gr.Markdown("### Early readmission comparison")
                         early_plot = gr.Plot()
                         early_status = gr.Markdown(
                             "Awaiting CSV.", elem_classes="chart-note"
                         )
-                        estimate = gr.Button(
-                            "Estimate patients to be readmitted in the next 30 days",
-                            variant="primary",
-                        )
-                        estimate_status = gr.Markdown("", elem_classes="compact-note")
-                gr.Markdown("### Early-readmission demographics · sample vs forecast")
+                gr.Markdown("### Population and early-readmission demographics")
                 demographic = gr.Dropdown(
                     choices=DEMOGRAPHIC_OPTIONS,
                     value=DEMOGRAPHIC_OPTIONS[0],
@@ -150,10 +224,27 @@ def create_app(default_history=DEFAULT_HISTORY):
                 )
                 demographic_plot = gr.Plot()
                 demographic_status = gr.Markdown(
-                    "Load the demo sample to view its early-readmission demographics.",
+                    "Load a CSV or generate incoming encounters to view demographics.",
                     elem_classes="chart-note",
                 )
                 planning = gr.HTML(planning_table_html(None, reference_date))
+                with gr.Accordion("Simulate Incoming Patients", open=False):
+                    gr.Markdown(
+                        "All patient encounters added through this batch test generation "
+                        "are automatically submitted to the prediction model. Their actual "
+                        "readmission outcomes are not yet known.",
+                        elem_classes="compact-note",
+                    )
+                    with gr.Row():
+                        batch_size = gr.Number(
+                            value=20,
+                            precision=0,
+                            minimum=1,
+                            maximum=1000,
+                            label="Batch size (encounters)",
+                            scale=0,
+                        )
+                        generate = gr.Button("Generate New Patient Batch")
                 with gr.Accordion("Definitions", open=False):
                     gr.Markdown(
                         "**Early** means a recorded return **<30 days** from discharge. "
@@ -183,35 +274,65 @@ def create_app(default_history=DEFAULT_HISTORY):
             inputs=[history, metrics],
             outputs=[activity, activity_status],
             api_name=False,
+            concurrency_id="director_state",
+            concurrency_limit=1,
         )
         reference.change(
             change_reference,
             inputs=[history, reference],
             outputs=[planning, reference_status],
             api_name=False,
+            concurrency_id="director_state",
+            concurrency_limit=1,
         )
         demographic.change(
             demographics_chart,
             inputs=[history, demographic],
             outputs=[demographic_plot, demographic_status],
             api_name=False,
+            concurrency_id="director_state",
+            concurrency_limit=1,
         )
         estimate.click(
-            request_forecast,
-            inputs=history,
-            outputs=estimate_status,
+            predict_current,
+            inputs=[history, metrics, reference, demographic],
+            outputs=outputs,
             api_name=False,
+            concurrency_id="director_state",
+            concurrency_limit=1,
+        )
+        actual.click(
+            toggle_actual_current,
+            inputs=[history, metrics, reference, demographic],
+            outputs=outputs,
+            api_name=False,
+            concurrency_id="director_state",
+            concurrency_limit=1,
+        )
+        generate.click(
+            lambda size, current, selected, ref, dimension: generate_incoming(
+                size, current, selected, ref, dimension, source_path=default_history
+            ),
+            inputs=[batch_size, history, metrics, reference, demographic],
+            outputs=outputs,
+            api_name=False,
+            concurrency_id="director_state",
+            concurrency_limit=1,
+        )
+        clear.click(
+            clear_dashboard,
+            outputs=[*outputs, upload, reference_status],
+            api_name=False,
+            concurrency_id="director_state",
+            concurrency_limit=1,
         )
         upload.upload(
             refresh_history,
             inputs=[upload, history, metrics, reference, demographic],
             outputs=outputs,
             api_name=False,
-        )
-        upload.clear(
-            lambda: "Upload cleared; the current loaded batch is retained.",
-            outputs=import_status,
-            api_name=False,
+            concurrency_id="director_state",
+            concurrency_limit=1,
         )
         reload.click(
             lambda current, selected, ref, dimension: refresh_history(
@@ -220,6 +341,8 @@ def create_app(default_history=DEFAULT_HISTORY):
             inputs=[history, metrics, reference, demographic],
             outputs=outputs,
             api_name=False,
+            concurrency_id="director_state",
+            concurrency_limit=1,
         )
     return demo
 
@@ -228,14 +351,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "7860")))
     args = parser.parse_args()
-    create_app().launch(
+    app = create_app()
+    api_options = (
+        {"show_api": False}
+        if "show_api" in inspect.signature(app.launch).parameters
+        else {}
+    )
+    appearance = (
+        APPEARANCE if "theme" in inspect.signature(app.launch).parameters else {}
+    )
+    app.launch(
         server_name="0.0.0.0" if os.environ.get("SPACE_ID") else "127.0.0.1",
         server_port=args.port,
         share=False,
         inbrowser=False,
-        show_api=False,
         ssr_mode=False,
         max_file_size="64mb",
+        **api_options,
+        **appearance,
     )
 
 

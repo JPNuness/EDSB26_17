@@ -1,6 +1,7 @@
-"""Bulk CSV summaries and explicitly assumed 30-day demo windows.
+"""Director plots: population, saved simulated flags, optional observed outcomes.
 
-Source outcomes remain observed labels. No forecast is calculated from them.
+Every count is encounter-level except the explicitly labelled distinct patients.
+Scenario dates are display assumptions; no calendar forecast is calculated.
 """
 
 from datetime import date, timedelta
@@ -9,17 +10,8 @@ from html import escape
 import pandas as pd
 import plotly.graph_objects as go
 
-METRICS = {
-    "All encounters": "encounters",
-    "Patients (distinct IDs)": "patients",
-    "Later (>30)": ">30",
-    "No recorded return (NO)": "NO",
-}
-DEFAULT_METRICS = [
-    "All encounters",
-    "Patients (distinct IDs)",
-    "No recorded return (NO)",
-]
+METRICS = {"All encounters": "encounters", "Patients (distinct IDs)": "patients"}
+DEFAULT_METRICS = list(METRICS)
 DEMOGRAPHIC_OPTIONS = [
     "Admission type",
     "Age band",
@@ -30,9 +22,9 @@ DEMOGRAPHIC_OPTIONS = [
     "Prior visits",
     "Dosage changes",
 ]
-ACTUAL_BLUE = "#2a78d6"
-FORECAST_RED = "#eb6834"
-
+POPULATION_BLUE = "#2a78d6"
+PREDICTED_RED = "#e53935"
+ACTUAL_YELLOW = "#f4c542"
 _DEMOGRAPHIC_COLUMNS = {
     "Admission type": "demo_admission_type",
     "Age band": "demo_age_band",
@@ -43,74 +35,186 @@ _DEMOGRAPHIC_COLUMNS = {
 }
 
 
-def _bar_figure(frame, title, series_name="Sample", height=300, horizontal=False):
-    labels = frame["measure"].astype(str).tolist()
-    counts = frame["count"].astype(int).tolist()
-    if horizontal:
-        trace = go.Bar(
-            x=counts,
-            y=labels,
-            orientation="h",
-            name=series_name,
-            marker_color=ACTUAL_BLUE,
-            hovertemplate="%{y}<br>Count: %{x:,}<extra></extra>",
+def _bar_figure(labels, series, title, horizontal=False, height=300):
+    figure = go.Figure()
+    for name, color, counts in series:
+        figure.add_bar(
+            x=counts if horizontal else labels,
+            y=labels if horizontal else counts,
+            orientation="h" if horizontal else "v",
+            name=name,
+            marker_color=color,
+            hovertemplate=(
+                "%{y}<br>Encounters: %{x:,}" if horizontal else "%{x}<br>Count: %{y:,}"
+            )
+            + "<extra>%{fullData.name}</extra>",
         )
-    else:
-        trace = go.Bar(
-            x=labels,
-            y=counts,
-            name=series_name,
-            marker_color=ACTUAL_BLUE,
-            hovertemplate="%{x}<br>Count: %{y:,}<extra></extra>",
-        )
-    figure = go.Figure(
-        trace
-    )
     figure.update_layout(
         title=title,
         template="plotly_dark",
-        height=max(height, len(frame) * 34 + 90) if horizontal else height,
-        margin={"l": 190 if horizontal else 45, "r": 20, "t": 55, "b": 45 if horizontal else 90},
-        showlegend=False,
+        barmode="group",
+        showlegend=True,
+        height=max(height, len(labels) * 42 + 130) if horizontal else height,
+        margin={"l": 190 if horizontal else 45, "r": 20, "t": 55, "b": 95},
+        legend={"orientation": "h", "y": -0.3},
     )
+    ticks = [
+        f"{escape(str(label))}<br>(n = {count:,})"
+        for label, count in zip(labels, series[0][2])
+    ]
+    category_axis = figure.update_yaxes if horizontal else figure.update_xaxes
+    category_axis(tickmode="array", tickvals=labels, ticktext=ticks, automargin=True)
     if horizontal:
-        figure.update_yaxes(
-            tickmode="array",
-            tickvals=labels,
-            ticktext=[
-                f"{label}<br>(n = {count:,})" for label, count in zip(labels, counts)
-            ],
-            automargin=True,
-            autorange="reversed",
-        )
-        figure.update_xaxes(rangemode="tozero", title_text="Count")
+        figure.update_yaxes(autorange="reversed")
+        figure.update_xaxes(rangemode="tozero", title_text="Encounters")
     else:
-        figure.update_xaxes(
-            tickmode="array",
-            tickvals=labels,
-            ticktext=[
-                f"{label}<br>(n = {count:,})" for label, count in zip(labels, counts)
-            ],
-            automargin=True,
-        )
         figure.update_yaxes(rangemode="tozero", title_text="Count")
     return figure
 
 
-def _add_forecast_legend(figure):
-    figure.add_trace(
-        go.Scatter(
-            x=[None],
-            y=[None],
-            mode="markers",
-            name="Forecasted · model pending",
-            marker={"color": FORECAST_RED, "symbol": "square", "size": 10},
-            showlegend=True,
-            hoverinfo="skip",
+def _series(history, groups):
+    """Use population categories for every series, including zero-positive groups."""
+    result = [("Entire population", POPULATION_BLUE, [int(g.sum()) for g in groups])]
+    if history.predictions.notna().any():
+        result.append(
+            (
+                "Predicted <30 (simulated)",
+                PREDICTED_RED,
+                [int((g & history.predictions.fillna(False)).sum()) for g in groups],
+            )
         )
+    actual = history.actual_early
+    if history.show_actual and actual.notna().any():
+        result.append(
+            (
+                "Actual <30",
+                ACTUAL_YELLOW,
+                [int((g & actual.fillna(False)).sum()) for g in groups],
+            )
+        )
+    return result
+
+
+def coverage_note(history):
+    assessed = int(history.predictions.notna().sum())
+    note = f"Predictions available for {assessed:,} / {len(history.rows):,} encounters (simulated)."
+    if history.show_actual:
+        known = int(history.actual_early.notna().sum())
+        note += f" Actual outcomes: {known:,} known / {len(history.rows) - known:,} unknown."
+        if not known:
+            note += " No actual series is available."
+    return note
+
+
+def summary_html(history):
+    if history is None:
+        return '<div class="source-summary">No CSV loaded.</div>'
+    counts = history.summary
+    patients = (
+        f"{counts['patients']:,} distinct patients"
+        if counts["patients"] is not None
+        else "Distinct patient count unavailable (IDs absent)"
     )
-    figure.update_layout(showlegend=True, barmode="group")
-    return figure
+    simulated = int(history.simulated.sum())
+    return (
+        '<div class="source-summary" style="color:#2a78d6">'
+        f"<strong>{escape(history.source)}</strong> · {len(history.rows):,} encounters · {patients}"
+        f" · {simulated:,} simulated encounters</div>"
+    )
+
+
+def bulk_chart(history, metrics):
+    if not set(metrics) <= set(METRICS):
+        raise ValueError("Choose the listed bulk measures.")
+    if history is None:
+        return None, "Load a CSV to view the batch."
+    counts = history.summary
+    labels = [
+        label
+        for label in METRICS
+        if label in metrics and counts[METRICS[label]] is not None
+    ]
+    if not labels:
+        return None, "Select an available population measure."
+    values = [int(counts[METRICS[label]]) for label in labels]
+    return (
+        _bar_figure(
+            labels,
+            [("Entire population", POPULATION_BLUE, values)],
+            "Loaded population · assumed previous 30 days",
+        ),
+        "Encounters and distinct patients are different counts; overlapping measures must not be added.",
+    )
+
+
+def early_readmission_chart(history):
+    if history is None:
+        return None, "Awaiting CSV or simulated intake."
+    group = pd.Series(True, index=history.rows.index)
+    return (
+        _bar_figure(
+            ["Encounters"], _series(history, [group]), "Early readmission comparison"
+        ),
+        coverage_note(history)
+        + " Series may overlap; these are not calendar forecast counts.",
+    )
+
+
+def demographics_chart(history, demographic):
+    if demographic not in DEMOGRAPHIC_OPTIONS:
+        raise ValueError("Choose a listed demographic measure.")
+    if history is None:
+        return None, "Load a CSV or generate incoming encounters to view demographics."
+    rows = history.rows
+    labels, groups = [], []
+    if demographic == "Medication":
+        columns = sorted(c for c in rows if c.startswith("demo_medication__"))
+        if not columns:
+            return None, "Medication detail is not present in this CSV."
+        labels = [c.removeprefix("demo_medication__") for c in columns]
+        groups = [rows[c].eq("1") for c in columns]
+        note = "Medication groups overlap; each bar counts encounters with that medication."
+    elif demographic == "Lab tests":
+        if not {"demo_max_glu_serum", "demo_A1Cresult"} <= set(rows):
+            return None, "Lab-test detail is not present in this CSV."
+        for column, name in (
+            ("demo_max_glu_serum", "Max glucose"),
+            ("demo_A1Cresult", "A1C"),
+        ):
+            values = rows[column].fillna("").replace("", "Unknown")
+            for value in values.value_counts().index:
+                labels.append(f"{name}: {value}")
+                groups.append(values.eq(value))
+        note = "Each encounter contributes to both lab-test groups."
+    else:
+        column = _DEMOGRAPHIC_COLUMNS[demographic]
+        if column not in rows:
+            return None, f"{demographic} detail is not present in this CSV."
+        values = rows[column].fillna("").replace("", "Unknown")
+        labels = sorted(values.unique())
+        if demographic in {"Prior visits", "Dosage changes"}:
+            labels = sorted(
+                labels,
+                key=lambda value: float(value) if value != "Unknown" else float("inf"),
+            )
+        groups = [values.eq(value) for value in labels]
+        note = "Counts are encounters; predicted and actual groups can overlap."
+    figure = _bar_figure(
+        labels,
+        _series(history, groups),
+        f"Population · {demographic}",
+        horizontal=len(labels) > 8,
+        height=380,
+    )
+    return figure, f"{note} {coverage_note(history)}"
+
+
+def forecast_chart(history):
+    return None, (
+        "Awaiting model and event-timing outputs for this cohort. Binary simulated flags are not a next-30-days calendar forecast."
+        if history is not None
+        else "Awaiting CSV and supported model outputs."
+    )
 
 
 def planning_windows(reference):
@@ -126,219 +230,20 @@ def planning_windows(reference):
     }
 
 
-def summary_html(history):
-    if history is None:
-        return '<div class="source-summary">No CSV loaded.</div>'
-    s = history.summary
-    if s.get("processed"):
-        patient_text = (
-            f" · {s['patients']:,} unique patients"
-            if s["patients"] is not None
-            else " · Patient identifiers are not present"
-        )
-        return (
-            '<div class="source-summary">'
-            f"<strong>{escape(history.source)}</strong> · "
-            f'{s["encounters"]:,} sample rows · '
-            f'30-day readmission target: <strong>{s["<30"]:,}</strong> positive / '
-            f'<strong>{s["NO"]:,}</strong> negative'
-            f"{patient_text}"
-            "</div>"
-        )
-    return (
-        '<div class="source-summary">'
-        f"<strong>{escape(history.source)}</strong> · "
-        f'{s["encounters"]:,} encounters · {s["patients"]:,} patients · '
-        f'Source labels: &lt;30 <strong>{s["<30"]:,}</strong> / '
-        f'&gt;30 <strong>{s[">30"]:,}</strong> / NO <strong>{s["NO"]:,}</strong>'
-        "</div>"
-    )
-
-
-def bulk_chart(history, metrics):
-    if not set(metrics) <= set(METRICS):
-        raise ValueError("Choose the listed bulk measures.")
-    if history is None:
-        return None, "Load a CSV to view the batch."
-    if not metrics:
-        return None, "Select at least one measure."
-    counts = history.summary
-    if counts.get("processed"):
-        processed_keys = {
-            "All encounters": "encounters",
-            "No recorded return (NO)": "NO",
-        }
-        if counts["patients"] is not None:
-            processed_keys["Patients (distinct IDs)"] = "patients"
-        unsupported = [
-            label
-            for label in metrics
-            if label not in processed_keys
-        ]
-        supported = [
-            label for label in metrics if label in processed_keys
-        ]
-        if unsupported:
-            status = (
-                "The processed sample provides a binary <30-day target; "
-                "a later >30 measure is unavailable."
-            )
-        else:
-            status = (
-                "The processed sample reports encounter, patient and binary "
-                "30-day target counts."
-            )
-        if not supported:
-            return None, status
-        frame = pd.DataFrame(
-            [
-                {
-                    "measure": label,
-                    "count": counts[processed_keys[label]],
-                }
-                for label in METRICS
-                if label in supported
-            ]
-        )
-        return _bar_figure(frame, "Loaded batch · assumed previous 30 days"), status
-    frame = pd.DataFrame(
-        [
-            {
-                "measure": label,
-                "count": counts[METRICS[label]],
-            }
-            for label in METRICS
-            if label in metrics
-        ]
-    )
-    return (
-        _bar_figure(frame, "Loaded batch · assumed previous 30 days"),
-        "Outcome bars count encounters; Patients counts distinct IDs. Overlapping measures must not be added together.",
-    )
-
-
-def early_readmission_chart(history):
-    if history is None:
-        return None, "Load a CSV to view recorded early readmissions."
-    summary = history.summary
-    count = summary["<30"]
-    frame = pd.DataFrame(
-        [{"measure": "Early readmissions (<30 days)", "count": count}]
-    )
-    figure = _bar_figure(frame, "Early readmissions · sample", "Sample")
-    _add_forecast_legend(figure)
-    note = (
-        "Blue is the recorded 30-day target in the sample. The red model estimate "
-        "is a placeholder; no forecast has been calculated."
-    )
-    return figure, note
-
-
-def _early_rows(history):
-    if history.kind == "processed":
-        return history.rows[history.rows["readmitted_30d"] == "1"]
-    return history.rows[history.rows["readmitted"] == "<30"]
-
-
-def demographics_chart(history, demographic):
-    if history is None:
-        return None, "Load a CSV to view sample demographics."
-    if demographic not in DEMOGRAPHIC_OPTIONS:
-        raise ValueError("Choose a listed demographic measure.")
-    early = _early_rows(history)
-    if demographic == "Medication":
-        columns = sorted(
-            column
-            for column in early.columns
-            if column.startswith("demo_medication__")
-        )
-        if not columns:
-            return None, "Medication detail is not present in this CSV."
-        frame = pd.DataFrame(
-            [
-                {
-                    "measure": column.removeprefix("demo_medication__"),
-                    "count": int((early[column] == "1").sum()),
-                }
-                for column in columns
-            ]
-        )
-        note = (
-            "Counts are early-readmission encounters with each medication; "
-            "medication groups overlap."
-        )
-    elif demographic == "Lab tests":
-        columns = ["demo_max_glu_serum", "demo_A1Cresult"]
-        if not set(columns) <= set(early.columns):
-            return None, "Lab-test detail is not present in this CSV."
-        values = []
-        for column, display_name in (
-            ("demo_max_glu_serum", "Max glucose"),
-            ("demo_A1Cresult", "A1C"),
-        ):
-            counts = early[column].replace("", "Unknown").value_counts()
-            values.extend(
-                {
-                    "measure": f"{display_name}: {label}",
-                    "count": int(count),
-                }
-                for label, count in counts.items()
-            )
-        frame = pd.DataFrame(values)
-        note = "Counts are early-readmission encounters by recorded lab-test result."
-    else:
-        column = _DEMOGRAPHIC_COLUMNS[demographic]
-        if column not in early.columns:
-            return None, f"{demographic} detail is not present in this CSV."
-        values = early[column].replace("", "Unknown")
-        if demographic in {"Prior visits", "Dosage changes"}:
-            counts = pd.to_numeric(values).value_counts().sort_index()
-        else:
-            counts = values.value_counts().sort_index()
-        frame = pd.DataFrame(
-            [
-                {"measure": str(label), "count": int(count)}
-                for label, count in counts.items()
-            ]
-        )
-        note = "Counts are sample encounters with an early readmission."
-    if frame.empty:
-        return None, "No early-readmission sample rows are available."
-    figure = _bar_figure(
-        frame,
-        f"Early-readmission sample · {demographic}",
-        "Early-readmission sample",
-        height=380,
-        horizontal=len(frame) > 8,
-    )
-    _add_forecast_legend(figure)
-    return figure, f"{note} Forecast comparison will be added in red when estimates are available."
-
-
-def forecast_chart(history):
-    return None, (
-        "Awaiting model and event-timing outputs for this cohort. Recorded outcome labels are not a next-30-days forecast."
-        if history is not None
-        else "Awaiting CSV and supported model outputs."
-    )
-
-
 def planning_rows(history, reference):
     windows = planning_windows(reference)
-    previous = " → ".join(windows["input"])
-    next_period = " → ".join(windows["outlook"])
     if history is None:
         count = "Awaiting CSV"
-    elif history.summary.get("processed"):
-        count = f'{history.summary["encounters"]:,} sample rows'
     else:
-        count = f'{history.summary["encounters"]:,} encounters / {history.summary["patients"]:,} patients'
+        count = f"{len(history.rows):,} encounters"
+        if history.summary["patients"] is not None:
+            count += f" / {history.summary['patients']:,} distinct patients"
     return pd.DataFrame(
         [
-            ["Input batch · assumed 30 days", previous, count],
+            ["Input batch · assumed 30 days", " → ".join(windows["input"]), count],
             [
                 "Next 30 days · same cohort",
-                next_period,
+                " → ".join(windows["outlook"]),
                 "Forecast unavailable — model/timing pending",
             ],
         ],

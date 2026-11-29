@@ -9,3 +9,4 @@ ipykernel
 jupytext 
 black
 gradio
+plotly==6.5.0

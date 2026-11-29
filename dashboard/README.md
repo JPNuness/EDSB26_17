@@ -1,111 +1,110 @@
-# EDSB26 - Group 17
+# Director dashboard classroom demonstration
 
-## Current prototype: compact Gradio Director dashboard
+Updated 2026-11-29. Gradio, pandas and Plotly are retained. All encounter state
+belongs to the current browser session. Clinician and worklist tabs remain empty.
 
-Updated 2026-11-07. This scope supersedes the earlier three-view follow-up demo.
+## Launch
 
-- Director: read the supplied CSV, inspect interactive bulk-count bars and a
-  two-row planning proposal. The next-30-days forecast panel awaits supported
-  model/timing outputs.
-- Clinician dashboard and operational worklist: empty until their scope/model
-  inputs are agreed.
-- Follow-up, questionnaires, bookings and weighted capacity are deferred. Their
-  prior design remains in DEMO_SPEC.md as a possible later addition.
-- Explicit demo assumption: the entire uploaded batch represents the previous
-  30 days. The source CSV has no dates. No calendar history, first-ever intake,
-  exact elapsed-day counts or forecast is inferred from IDs or row order.
+From the project root in PowerShell:
 
-## Run locally in VS Code
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe .\dashboard\app.py
+```
 
-Keep the team's existing Python and `.venv` unchanged. Gradio 5.50.0 is installed
-in the existing `EDSB26_17_dashboard/.venv-gradio` environment. Select that
-interpreter for UI work or run this dashboard with its absolute interpreter path:
+Open http://127.0.0.1:7860 (or the printed address). Stop with Ctrl+C. Use
+`--port 7862` if another app owns the default port. No new packages are required
+by this revision. The existing Gradio 5 and 6 launch differences are handled.
 
-~~~powershell
-Set-Location "C:\Workstation\EDSA\Data BootCamp\EDSB26_17\dashboard"
-& "C:\Workstation\EDSA\Data BootCamp\EDSB26_17_dashboard\.venv-gradio\Scripts\python.exe" .\app.py
-~~~
+## Historical sample presentation
 
-Open [the local dashboard](http://127.0.0.1:7860/). Stop with Ctrl+C.
-Use --port 7862 if the port is occupied. An older tab at port 8765 is a separate
-old process; stop its terminal and open the new address. demo_app.py now forwards
-to this same Gradio app and must also use the Gradio interpreter.
+1. Expand **Load CSV / scenario date** and click **Load test_sample.csv**, or
+   upload a supported raw/processed CSV. The dashboard starts empty; each valid
+   import replaces the population and resets predictions and actual visibility.
+2. Inspect the blue population bars and demographic dropdown. Nothing predicts
+   automatically on import. Actual target labels are retained privately in state.
+3. Click **Predict Readmission in Less Than 30 Days**. Red bars show simulated
+   early flags. Repeating the click only predicts rows still missing predictions.
+4. Change Admission type, Age band, Race, Diagnosis, Lab tests, Medication,
+   Prior visits or Dosage changes. Existing predictions remain unchanged.
+5. Optionally click **Actual Readmissions** to show known early outcomes in
+   yellow; click again to hide them. This works before or after predicting.
 
-For live editing, launch with the Gradio CLI instead of `python app.py`:
+Blue counts the entire population, red counts predicted early encounters, and
+yellow counts observed early encounters. Grouped bars can overlap: the three
+series are not disjoint populations and must not be added. Demographic categories
+and orientation come from the full population. Medication groups overlap; each
+encounter contributes to both lab-test panels. `(n = ...)` refers to blue counts.
+The separate population chart distinguishes encounters from distinct patient IDs.
+If IDs are missing for any encounter, a complete distinct-patient total is unavailable.
 
-~~~powershell
-Set-Location "C:\Workstation\EDSA\Data BootCamp\EDSB26_17\dashboard"
-& "C:\Workstation\EDSA\Data BootCamp\EDSB26_17_dashboard\.venv-gradio\Scripts\python.exe" -m gradio app.py --demo-name demo
-~~~
+Actual outcomes are hidden from summaries, measures, legends, tooltips and plots
+until explicitly enabled. When enabled, notes give known and unknown encounter
+counts; unknown is never treated as negative. All-unknown batches have no yellow
+series. A series with a known count of zero is different from an unavailable series.
 
-Leave the server running, edit and save a Python file, then refresh the browser
-after Gradio detects the change. Restart only when changing dependencies or
-when a reload fails.
+## Simulated intake presentation
 
-Plotly 6.5.0 is installed in the separate dashboard environment and listed in
-requirements-gradio.txt. The project's shared `.venv` and `requirements.txt`
-are unchanged. The downloaded Space copies in hf-space/ and bootcamp/ were not
-changed or published. Their README metadata currently names a different Gradio
-version; align the selected Space runtime with the local app before a later
-deployment.
+1. Click **Clear Dashboard**. This clears population, predictions, actual
+   visibility, charts, upload selection and status text. Display preferences,
+   batch size and the demo date remain selected; no source files are modified.
+2. Expand **Simulate Incoming Patients**. Leave batch size at 20 and click
+   **Generate New Patient Batch**. Profiles are randomly sampled with replacement
+   from the processed `test_sample.csv`, given new `sim-...` encounter/patient IDs,
+   stripped of outcomes and automatically predicted.
+3. Generate another 20. The population becomes 40; the first 20 predictions stay
+   unchanged. Navigate all demographics. Actual outcomes remain unknown, so even
+   enabling the actual toggle produces no yellow series.
 
-## Load and inspect CSV data
+Batches also append to an uploaded historical population, preserving its labels
+and predictions. Only the newly generated encounters are automatically predicted;
+historical rows still awaiting prediction remain pending until Predict is clicked.
+Each generated encounter represents a new simulated patient, even when profiles
+repeat. This is a classroom simulation, not a patient arrival forecast.
 
-The app starts with no CSV loaded. Expand **Load CSV / scenario date**, then:
+## Input, state and limitations
 
-- Click **Load test_sample.csv** to load
-  `C:\Workstation\EDSA\Data BootCamp\EDSB26_17\data\processed\test_sample.csv`,
-  or
-- Upload another CSV in the original 50-column format or processed model-ready
-  format.
+- Raw imports support the original 50 columns; the outcome column may be absent.
+  Processed imports support `readmitted_30d` and the current one-hot feature
+  format, including optional IDs and `demo_*` metadata. A target-less processed
+  file is identified by `age_ordinal` plus `race_*` feature columns.
+- Known targets are raw `<30` / `>30` / `NO` or processed `1` / `0`. Blank,
+  `?`, `Unknown`, `unknown`, `NA`, `N/A`, `nan`, `None`, `null` and `NULL` are
+  unknown outcomes. Source values remain strings; existing feature missing-value
+  conventions are unchanged. Duplicate headers, malformed rows and invalid
+  labels are rejected. Duplicate encounter IDs are rejected when present.
+- Failed operations retain the prior valid session and charts. Predictions and
+  data survive dashboard interactions, but are not persisted across server
+  restarts or guaranteed across browser reloads/disconnections. Sessions are independent.
+- `test_sample.csv` needs to exist at `data/processed/test_sample.csv`; data files
+  are ignored by Git and must be generated/provided locally. No other file is
+  silently substituted. Processed files without `demo_*` fields can be loaded
+  and predicted but report unavailable demographic breakdowns.
+- The temporary random model flags each draw strictly below 0.2. Flags are labelled
+  simulated, not clinically valid, not probabilities and not model evaluation.
+- The whole loaded batch represents the previous 30 days only by demo assumption.
+  Reference A labels A−29 through A and A+1 through A+30 inclusively. There are no
+  event dates or validated calendar forecasts; flags do not estimate beds, staff
+  workload or treatment effects. No later-return estimator is implemented.
+- Follow-up, questionnaires, retries, closure and weighted capacity remain deferred
+  future options. Observed readmission outcomes do not establish that follow-up
+  prevents readmissions.
 
-Each valid import replaces the current browser session's batch; repeated imports
-do not append or double the totals. Invalid imports retain and label the last
-valid batch. The generated sample includes encounter and patient IDs plus
-demographic fields used by the dashboard.
+## Code and verification
 
-The reader validates headers, row lengths, whole-number fields, encounter
-identity and source outcome labels. It preserves cells as strings, including
-literal None, ?, age bands and raw diagnosis strings. Existing source/audit
-scripts remain unchanged. Changing a CSV or the demo reference date does not
-write to the source file or generate individual event dates.
+| File | Responsibility |
+| --- | --- |
+| `app.py` | Gradio controls, event callbacks, session state and transactional error handling |
+| `history_data.py` | Read-only CSV import, population, hidden outcomes and saved predictions |
+| `predict_model.py` | Feature boundary and replaceable independent simulated predictor |
+| `prediction_workflow.py` | Predict pending encounters, toggle actuals and append simulated batches |
+| `director_dashboard.py` | Plotly grouped bars, safe summaries and unchanged scenario windows |
 
-The left chart shows batch volume and does not include early readmissions. Its
-tick labels show `(n = ...)` on a separate line below each measure. The right
-chart shows the sample's known early readmissions in blue; the red forecast
-series is a placeholder until a model is connected. The estimate button
-currently reports that no predictions have been made.
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s dashboard -p "test_*.py" -v
+```
 
-Below the charts, select Admission type, Age band, Race, Diagnosis, Lab tests,
-Medication, Prior visits or Dosage changes to inspect the sample encounters
-labelled as early readmissions. Category counts also show `(n = ...)` beneath
-each label. The red forecast comparison remains empty until model estimates are
-available. Some uploaded CSVs may not have the extra demographic fields; the
-chart reports when a selected breakdown is unavailable.
-
-The demo reference A defaults to the Lisbon calendar date. The assumed input
-window is A−29 through A, and the outlook is A+1 through A+30, inclusive.
-These dates label the scenario only; they are not verified source coverage.
-No future patient inflow, beds, staff-hours, treatment effect or model
-probability is inferred from historical outcome labels.
-
-## Verification and next step
-
-~~~powershell
-.\.venv-gradio\Scripts\python.exe -m unittest -v test_director_dashboard test_demo
-~~~
-
-The current checks cover CSV preservation, replacement/rejection, actual bulk
-counts, bar selections, scenario dates, compact layout and empty tabs. test_demo
-retains the deferred follow-up rules' regression checks; those features are not
-in the current UI. [Revision evidence](DIRECTOR_REVISION.md) distinguishes the
-current checks from the [earlier prototype verification](STEP8_VERIFICATION.md).
-
-[PROJECT_CONTEXT.md](PROJECT_CONTEXT.md), [PROJECT_TASKS.md](PROJECT_TASKS.md),
-[DEMO_SPEC.md](DEMO_SPEC.md) and [MODEL_HANDOVER.md](MODEL_HANDOVER.md) record
-decisions and handover requirements. DEMO_GUIDE.md is an archived walkthrough of
-the earlier follow-up prototype; it is not the current run guide.
-
-Next: review the bulk bar layout together. Genuine forecasts need documented
-model/probability and event-timing support for the same input cohort; expected
-returns do not directly supply beds, staff-hours or evidence of prevention.
+Tests use controlled randomness and cover both presentation workflows, CSV
+regressions, unknown outcomes, prediction persistence/alignment, failed operations,
+clearing and independent Gradio sessions. See [the model handover](../MODEL_HANDOVER.md)
+for the replacement contract. No trained model is fitted, evaluated or deployed.

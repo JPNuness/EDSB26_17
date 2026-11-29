@@ -49,6 +49,40 @@ IDS_MAPPING_FILE=IDS_mapping.csv
 
 If your files have different names, use those names instead. If you edit `.env` while a notebook is open, restart its kernel before rerunning cells so the updated values are loaded.
 
+## Director dashboard
+
+From the project root, use the existing environment:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe .\dashboard\app.py
+```
+
+Open the printed local address (normally http://127.0.0.1:7860); stop with Ctrl+C.
+The dashboard starts empty. Load `test_sample.csv`, then click **Predict Readmission
+in Less Than 30 Days**. Population is blue, simulated predictions red, and
+**Actual Readmissions** optionally reveals known early outcomes in yellow.
+Changing demographics preserves predictions. **Clear Dashboard** resets the session.
+
+For simulated intake, clear the dashboard, expand **Simulate Incoming Patients**
+and generate two batches of 20: the population grows to 40 with automatic
+predictions and unknown outcomes. Data and predictions stay in session memory.
+The temporary model draws a random number per encounter and flags draws strictly
+below 0.2; it has no clinical or calendar-forecast validity. Clinician and worklist
+tabs remain empty.
+
+Run the acceptance checks with:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s dashboard -p "test_*.py" -v
+```
+
+See [dashboard instructions](dashboard/README.md) and
+[model replacement contract](MODEL_HANDOVER.md). Processed CSVs are ignored by
+Git: each colleague must generate/provide `data/processed/test_sample.csv`
+using the existing preprocessing and demo-sample steps. No sample data is
+silently substituted if it is missing.
+
 ## Notebooks
 
 | Notebook | Command |
