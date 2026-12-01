@@ -500,15 +500,29 @@ comparison = pd.DataFrame(rows).set_index(["model", "feature_set"])
 comparison
 
 # %% [markdown]
-# #### 5.3 Saving the selection
+# #### 5.3 Choose the feature set
 #
-# The selected features are saved so that the modelling notebook can use them directly.
+# Review the comparison above, then edit the assignment in the next cell to choose:
+# `SELECTED` (default), `STRICT`, `after_redundancy`, or `config.FINAL_FEATURES`.
+# Run the choice cell and then the export cell whenever you change your choice.
+#
+
+# %%
+FINAL_SELECTION = SELECTED  # Change this to one of the options listed above.
+print(f"Chosen feature set: {len(FINAL_SELECTION)} features")
+print(FINAL_SELECTION)
+
+# %% [markdown]
+# #### 5.4 Export the chosen feature set
+#
+# Run this cell after choosing the feature set above. It replaces the existing
+# `selected_features.csv` with the current choice.
 #
 
 # %%
 config.GENERATED.mkdir(parents=True, exist_ok=True)
-pd.Series(SELECTED, name="feature").to_csv(
+pd.Series(FINAL_SELECTION, name="feature").to_csv(
     config.GENERATED / "selected_features.csv", index=False
 )
 print("Saved to", config.GENERATED / "selected_features.csv")
-print(SELECTED)
+print(FINAL_SELECTION)

@@ -60,5 +60,11 @@ To save the notebooks as a `.py` file before commiting, run the same commands, b
 
 **Example**: `jupytext --to py notebooks/data_visualization.ipynb`
 
+### Interpreting the visualizations
+
+- The outcome describes readmissions recorded in the source data. A patient with only one encounter in the file may still have a recorded `<30` outcome; the file does not establish their complete hospital history.
+- The total number of a patient's encounters in the file can include future encounters, so it is excluded from model inputs. Grouping by patient separately prevents the same patient appearing in both training and evaluation sets.
+- Differences in readmission rates by medication count or dosage changes are associations. The charts do not establish that medication changes cause readmissions; patient instability is a hypothesis for further investigation.
+
 ## References
 - List of ICD-9 codes (diagnosis groups): https://en.wikipedia.org/wiki/List_of_ICD-9_codes
