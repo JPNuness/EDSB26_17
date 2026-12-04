@@ -10,6 +10,9 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 def load_env_file(env_file=PROJECT_ROOT / ".env"):
+    if not env_file.is_file():
+        return
+
     for line in env_file.read_text().splitlines():
         if "=" in line and not line.startswith("#"):
             name, value = line.split("=", 1)
