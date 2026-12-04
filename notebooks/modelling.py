@@ -21,15 +21,42 @@
 
 
 # %%
-from readline import redisplay
+# Set to True only when the final model and threshold are fixed.
+# Leave False during development, including when using Run All.
+ALLOW_FINAL_TEST = False
+
+if ALLOW_FINAL_TEST is True:
+    print("Final test evaluation: ENABLED (ALLOW_FINAL_TEST=True).")
+else:
+    print(
+        "Final test evaluation: DISABLED. "
+        "Run All will skip section 12; set ALLOW_FINAL_TEST=True to permit it."
+    )
+
+
+# %%
 import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from IPython.display import display
 
-# Project root directory
-PROJECT_ROOT = Path.cwd().parent
+# Find the project root whether Jupyter starts in the project,
+# the notebooks folder, or the workspace folder above it.
+CURRENT_DIR = Path.cwd().resolve()
+PROJECT_ROOT = next(
+    (
+        candidate
+        for parent in (CURRENT_DIR, *CURRENT_DIR.parents)
+        for candidate in (parent, parent / "Modelling-EDSB")
+        if (candidate / "src" / "config.py").is_file()
+    ),
+    None,
+)
+
+if PROJECT_ROOT is None:
+    raise FileNotFoundError("Could not find the Modelling-EDSB project root.")
 
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
@@ -39,9 +66,13 @@ from src.dataset import read_raw_data, clean_data, add_features, assign_split
 from src.features import build_preprocessor
 
 # Load selected features
-SELECTED_FEATURES = pd.read_csv(
-    config.GENERATED / "selected_features.csv"
-)["feature"].tolist()
+SELECTED_FEATURES_FILE = config.GENERATED / "selected_features.csv"
+if not SELECTED_FEATURES_FILE.is_file():
+    raise FileNotFoundError(
+        f"{SELECTED_FEATURES_FILE} is missing. Run notebooks/feature_selection.py first."
+    )
+
+SELECTED_FEATURES = pd.read_csv(SELECTED_FEATURES_FILE)["feature"].tolist()
 
 print(f"Number of selected features: {len(SELECTED_FEATURES)}")
 print(SELECTED_FEATURES)
@@ -59,10 +90,9 @@ df = add_features(clean_data(read_raw_data()))
 # Assign original train/validation/test splits
 df["split"] = assign_split(df)
 
-# Separate datasets
+# Separate development datasets; prepare the test set only in section 12.
 train = df[df["split"] == "train"].reset_index(drop=True)
 validation = df[df["split"] == "validation"].reset_index(drop=True)
-test = df[df["split"] == "test"].reset_index(drop=True)
 
 # Select the 20 features
 X_train = train[SELECTED_FEATURES]
@@ -77,7 +107,7 @@ groups = train["patient_nbr"]
 # Check dataset dimensions
 print("Train:", X_train.shape)
 print("Validation:", X_val.shape)
-print("Test observations:", len(test))
+print("Final test set: held out from model development.")
 print("Train target rate:", round(y_train.mean(), 4))
 # %% [markdown]
 # ## 2. Logistic Regression
@@ -263,7 +293,7 @@ for model_name, model in models.items():
 cv_comparison = pd.DataFrame(cv_results)
 
 print("\nCross-Validation Results:")
-redisplay(cv_comparison)
+display(cv_comparison)
 # %% [markdown]
 # ## 5. Gradient Boosting - Hyperparameter Tuning
 #
@@ -856,6 +886,7 @@ plt.show()
 # ## 12. Final Model Evaluation - Test Set
 #
 # Evaluate the selected Random Forest on the untouched test set.
+# This section runs only when ALLOW_FINAL_TEST is True in Setup.
 #
 # Model: Tuned Random Forest
 # Classification threshold: 0.15
@@ -881,49 +912,59 @@ from sklearn.metrics import (
     confusion_matrix
 )
 
-# Retrieve the selected model
-final_model = rf_random_search.best_estimator_
+if ALLOW_FINAL_TEST is True:
+    print("\nSection 12: final test evaluation explicitly permitted.")
 
-# Prepare test data using the same selected features
-X_test = test[SELECTED_FEATURES]
-y_test = test[config.TARGET]
+    # Retrieve the selected model
+    final_model = rf_random_search.best_estimator_
 
-# Predict probabilities on the test set
-test_probabilities = final_model.predict_proba(X_test)[:, 1]
+    # Prepare test data using the same selected features
+    test = df[df["split"] == "test"].reset_index(drop=True)
+    X_test = test[SELECTED_FEATURES]
+    y_test = test[config.TARGET]
 
-# Apply the previously selected threshold
-FINAL_THRESHOLD = 0.15
-test_predictions = (test_probabilities >= FINAL_THRESHOLD).astype(int)
+    # Predict probabilities on the test set
+    test_probabilities = final_model.predict_proba(X_test)[:, 1]
 
-# Calculate threshold-independent metrics
-test_pr_auc = average_precision_score(y_test, test_probabilities)
-test_roc_auc = roc_auc_score(y_test, test_probabilities)
-test_brier = brier_score_loss(y_test, test_probabilities)
+    # Apply the previously selected threshold
+    FINAL_THRESHOLD = 0.15
+    test_predictions = (test_probabilities >= FINAL_THRESHOLD).astype(int)
 
-# Calculate threshold-dependent metrics
-test_precision = precision_score(y_test, test_predictions, zero_division=0)
-test_recall = recall_score(y_test, test_predictions, zero_division=0)
-test_f1 = f1_score(y_test, test_predictions, zero_division=0)
+    # Calculate threshold-independent metrics
+    test_pr_auc = average_precision_score(y_test, test_probabilities)
+    test_roc_auc = roc_auc_score(y_test, test_probabilities)
+    test_brier = brier_score_loss(y_test, test_probabilities)
 
-# Confusion matrix
-cm = confusion_matrix(y_test, test_predictions, labels=[0, 1])
+    # Calculate threshold-dependent metrics
+    test_precision = precision_score(y_test, test_predictions, zero_division=0)
+    test_recall = recall_score(y_test, test_predictions, zero_division=0)
+    test_f1 = f1_score(y_test, test_predictions, zero_division=0)
 
-# Display final results
-print("FINAL TEST SET RESULTS")
-print("----------------------")
-print(f"Test observations: {len(y_test)}")
-print(f"Test target rate: {y_test.mean():.4f}")
-print(f"PR-AUC: {test_pr_auc:.4f}")
-print(f"ROC-AUC: {test_roc_auc:.4f}")
-print(f"Brier Score: {test_brier:.4f}")
+    # Confusion matrix
+    cm = confusion_matrix(y_test, test_predictions, labels=[0, 1])
 
-print(f"\nClassification threshold: {FINAL_THRESHOLD}")
-print(f"Precision: {test_precision:.4f}")
-print(f"Recall: {test_recall:.4f}")
-print(f"F1-score: {test_f1:.4f}")
+    # Display final results
+    print("FINAL TEST SET RESULTS")
+    print("----------------------")
+    print(f"Test observations: {len(y_test)}")
+    print(f"Test target rate: {y_test.mean():.4f}")
+    print(f"PR-AUC: {test_pr_auc:.4f}")
+    print(f"ROC-AUC: {test_roc_auc:.4f}")
+    print(f"Brier Score: {test_brier:.4f}")
 
-print("\nConfusion Matrix:")
-print(cm)
+    print(f"\nClassification threshold: {FINAL_THRESHOLD}")
+    print(f"Precision: {test_precision:.4f}")
+    print(f"Recall: {test_recall:.4f}")
+    print(f"F1-score: {test_f1:.4f}")
+
+    print("\nConfusion Matrix:")
+    print(cm)
+else:
+    print(
+        "\nSection 12 SKIPPED: final test evaluation is disabled. "
+        "No test predictions or metrics were calculated. "
+        "Set ALLOW_FINAL_TEST=True in Setup and rerun to permit evaluation."
+    )
 # %% [markdown]
 # ## 13. Conclusions
 #
@@ -944,6 +985,8 @@ print(cm)
 # However, its advantage over Gradient Boosting was small.
 #
 # ### Final Test Performance
+#
+# These are recorded results from a previous run, not the current run.
 #
 # The selected Random Forest was evaluated on the
 # previously unseen test set (19,870 encounters).
