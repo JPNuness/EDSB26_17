@@ -210,7 +210,7 @@ print("Figures folder :", FIGURES)
 # - `>30`
 # - `NO`
 #
-# In our business case, only `<30` results are interpreted as a binary 1. The other two are interpreted as 0 (not readmitted in the following 30 days).
+# In our business case, only `<30` results are interpreted as a binary 1. The other two are interpreted as 0 (no recorded `<30` readmission).
 #
 
 # %%
@@ -286,7 +286,7 @@ print(
     f"Patients: {per_patient.size:,} | with 2+ encounters: {repeat.sum():,} ({repeat.mean():.1%})"
 )
 print(
-    f"Encounters belonging to previously encountered patients: {df['n_encounters_per_patient'].gt(1).mean():.1%}"
+    f"Encounters belonging to patients with 2+ encounters in the file: {df['n_encounters_per_patient'].gt(1).mean():.1%}"
 )
 
 # %% [markdown]
@@ -294,9 +294,9 @@ print(
 # half of all encounters (46,2%). Moreover, about 20% of their encounters are followed by a <30-day readmission, against about 3% for
 # patients seen only once.
 #
-# This makes sense, since a readmission always creates a new encounter in the file. In other words, a patient seen only once is a patient who was not readmitted. However,"number of encounters of this patient" must **never** be a feature, because it introduces target leakage (if different encounters for the same patient would be found in both the training and test sets, the model would be partly scored on previously seen data).
+# A patient appearing once in this file may still have a recorded `<30` outcome; the file does not establish their complete hospital history. The total number of encounters in this file must not be used as a feature because it can include encounters after the discharge being assessed, introducing target leakage.
 #
-# Knowing this, the data will be **grouped by patient**, instead of used as is, ensuring that all encounters for the same patient go into the same dataset (either train, validation or test).
+# Separately, the data will be **grouped by patient**, ensuring that all encounters for the same patient go into the same dataset (either train, validation or test). This prevents the model from being evaluated on patients it has already seen during training.
 #
 
 # %% [markdown]
@@ -681,15 +681,15 @@ save_figure(fig, "10_medication_counts")
 plt.show()
 
 # %% [markdown]
-# Comparing to the total readmission rate (11,4%), we can see that patients who were given only one type of medication tend to be readmitted more often than patients who did not need medication (probably lower risk cases, given that the hospice care and expired patients have already been removed from the data) and patients who needed more medication (perhaps the medication resolved the issue, or the disease was in too advanced of a state to allow for readmission).
+# Comparing with the overall recorded readmission rate (11.4%), encounters with one type of diabetes medication have a higher recorded rate than those with none or with more than one. This describes an association and does not establish why the rates differ.
 #
-# Moreover, changes in dosage clearly result in more readmissions. We suspect that this could be interpreted as a sign of **patient instability**, which could eventually translate to need for readmission in the near future.
+# Encounters with dosage changes also show a higher recorded readmission rate. Dosage changes might indicate **patient instability**, but this is a hypothesis; the chart does not establish that dosage changes cause readmissions.
 #
 # With all of this is mind, our data preprocessing decisions regarding the medicine columns will focus on reducing the number of columns, while simultaneously not losing information or important:
 #
 # - Drop `examide` and `citoglipton` column, since these are never prescribed (therefore are constant).
 # - Maintain a column for each of the high prescription rate medications (>1%).
-# - Create new `n_diabetes_medications` and `n_dosage_changes` columns, since those affect readmission rates.
+# - Create new `n_diabetes_medications` and `n_dosage_changes` columns to explore their associations with recorded readmission.
 # - Low prescription rate medication (<1%) will only be used in the `n_diabetes_medications` and `n_dosage_changes` columns. No dedicated column.
 # - Make `change` and `diabetesMed` binary (Yes = 1, No = 0)
 #
