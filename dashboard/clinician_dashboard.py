@@ -1,8 +1,8 @@
 """Academic encounter form, source mappings and fixed preprocessing adapter.
 
 The source dataset is read only. Drafts and the shared population are separate.
-No fitted encoder/scaler exists in this repository: clinical records use the
-existing fixed cleaning/feature rules with the unchanged simulated predictor.
+Clinical records use existing fixed cleaning/feature rules before the saved
+model's fitted preprocessor is applied exactly once during inference.
 """
 
 from functools import lru_cache
@@ -23,7 +23,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from src import config
 from src.dataset import add_features, clean_data, map_idc_9_to_band, read_id_mappings
 from src.features import make_features
-from prediction_workflow import add_incoming
+from prediction_workflow import CLINICIAN_DEMO_THRESHOLD, add_incoming
 
 CONSTANT_MEDICATIONS = ("examide", "citoglipton")
 MEDICATION_FIELDS = tuple(
@@ -84,7 +84,9 @@ def humanize(value):
 @lru_cache(maxsize=1)
 def form_catalogue():
     """Cache read-only source profiles/options, never a user's population or draft."""
-    source = pd.read_csv(config.RAW_CSV, dtype=str, keep_default_na=False)
+    source = pd.read_csv(
+        config.RAW_CSV, dtype=str, keep_default_na=False, usecols=list(FORM_FIELDS)
+    )
     mappings = read_id_mappings()
     choices = {}
     for column in (
@@ -170,14 +172,24 @@ def form_catalogue():
     return source, choices
 
 
+def random_form_values(source, rng):
+    """Combine independently drawn observed field values, never derived features.
+
+    Draws follow each field's observed frequencies, without preserving the
+    associations between fields. These are unvalidated synthetic encounters.
+    """
+    if source.empty:
+        raise ValueError("No eligible source values are available for simulation.")
+    values = {column: rng.choice(source[column].to_numpy()) for column in FORM_FIELDS}
+    for column in COUNT_LABELS:
+        values[column] = int(values[column])
+    return values
+
+
 def autofill_form(rng=None):
     source, _ = form_catalogue()
     rng = rng if rng is not None else random.SystemRandom()
-    row = source.iloc[rng.randrange(len(source))]
-    values = {
-        column: int(row[column]) if column in COUNT_LABELS else row[column]
-        for column in FORM_FIELDS
-    }
+    values = random_form_values(source, rng)
     return new_draft(), values
 
 
@@ -232,8 +244,8 @@ def prepare_encounter(raw):
     cleaned = clean_data(missing_normalized.assign(readmitted="")).drop(
         columns=config.TARGET
     )
-    if len(cleaned) != 1:
-        raise ValueError("The encounter is excluded by existing preprocessing.")
+    if len(cleaned) != len(raw):
+        raise ValueError("An encounter is excluded by existing preprocessing.")
     prepared = add_features(cleaned)
     row = make_features(prepared).copy()
     metadata = {
@@ -262,6 +274,33 @@ def prepare_encounter(raw):
     row = pd.concat([row, pd.DataFrame(metadata, index=row.index)], axis=1)
     # Match CSV-backed session storage; numeric missing values stay missing.
     return row.map(lambda value: str(value) if pd.notna(value) else value)
+
+
+def generate_batch(current, size=20, rng=None, predictor=None):
+    """Generate synthetic field combinations and atomically add their predictions."""
+    if (
+        isinstance(size, bool)
+        or not isinstance(size, (int, float))
+        or not 1 <= size <= 1000
+        or int(size) != size
+    ):
+        raise ValueError("Choose a whole-number batch size from 1 to 1,000.")
+    source, _ = form_catalogue()
+    rng = rng if rng is not None else random.SystemRandom()
+    raw = pd.concat(
+        [
+            form_to_raw(random_form_values(source, rng), new_draft())
+            for _ in range(int(size))
+        ],
+        ignore_index=True,
+    )
+    return add_incoming(
+        current,
+        prepare_encounter(raw),
+        kind="prepared",
+        source="Synthetic field-combination encounters",
+        predictor=predictor,
+    )
 
 
 def register_encounter(current, draft, values, predictor=None):
@@ -298,7 +337,7 @@ def review_form(draft, *values):
             f"Stay: {raw['time_in_hospital']} days. Discharge: {selected('discharge_disposition_id')}. "
             f"Glucose: {selected('max_glu_serum')}; A1C: {selected('A1Cresult')}. "
             f"Medications: {'; '.join(medications) or 'none prescribed'}. Actual outcome: unknown. "
-            "Submission uses the simulated model."
+            "Submission uses the saved calibrated HGB_sigmoid model."
         )
         return escape(text)
     except (ValueError, KeyError) as error:
@@ -308,7 +347,20 @@ def review_form(draft, *values):
 def build_clinician_form():
     """Return form controls; callbacks are wired to the shared state in app.py."""
     gr.Markdown(
-        "## Patient Encounter Registration\n**Academic demonstration · simulated random predictor.** This form represents a completed inpatient encounter; results and discharge details become known during the stay."
+        "## Patient Encounter Registration\n**Academic retrospective demonstration.** "
+        "This form represents a completed inpatient encounter; results and discharge "
+        "details become known during the stay. The saved model estimates the probability "
+        "of recorded readmission within <30 days. This is not a medical device or a "
+        "clinical decision-support recommendation."
+    )
+    gr.Markdown(
+        f"**Educational classification convention:** probability at least "
+        f"{CLINICIAN_DEMO_THRESHOLD:.0%} is labelled ‘Likely to return within 30 days’; "
+        "lower probabilities are labelled ‘Unlikely to return within 30 days’. "
+        "This cutoff is a demo setting and has not been clinically validated. "
+        "The cohort top-10% capacity policy does not classify an individual encounter. "
+        "An individual's outcome remains unknown after prediction.",
+        elem_classes="compact-note",
     )
     try:
         _, choices = form_catalogue()
@@ -323,7 +375,9 @@ def build_clinician_form():
         autofill = gr.Button("Auto-fill Patient Information", variant="primary")
         clear = gr.Button("Clear Form")
     gr.Markdown(
-        "Auto-fill copies one historical encounter for demonstration. Fields remain editable; nothing is submitted or predicted until Submit is clicked.",
+        "Auto-fill creates a synthetic encounter by independently drawing each field "
+        "from observed eligible source values. Combinations are not clinically validated. "
+        "Fields remain editable; nothing is submitted or predicted until Submit is clicked.",
         elem_classes="compact-note",
     )
 

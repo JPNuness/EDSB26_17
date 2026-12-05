@@ -28,7 +28,7 @@
 # for later dashboard work without implementing that integration.
 
 # %%
-ALLOW_FINAL_TEST = False
+ALLOW_FINAL_TEST = True
 print("Final test evaluation enabled:", ALLOW_FINAL_TEST)
 
 # %% [markdown]

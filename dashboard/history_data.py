@@ -12,7 +12,19 @@ from pathlib import Path
 
 import pandas as pd
 
-from audit_checks import EXPECTED_COLUMNS
+# Fixed source-file schema; this checkout does not contain the old audit script.
+EXPECTED_COLUMNS = (
+    "encounter_id patient_nbr race gender age weight admission_type_id "
+    "discharge_disposition_id admission_source_id time_in_hospital payer_code "
+    "medical_specialty num_lab_procedures num_procedures num_medications "
+    "number_outpatient number_emergency number_inpatient diag_1 diag_2 diag_3 "
+    "number_diagnoses max_glu_serum A1Cresult metformin repaglinide nateglinide "
+    "chlorpropamide glimepiride acetohexamide glipizide glyburide tolbutamide "
+    "pioglitazone rosiglitazone acarbose miglitol troglitazone tolazamide examide "
+    "citoglipton insulin glyburide-metformin glipizide-metformin "
+    "glimepiride-pioglitazone metformin-rosiglitazone metformin-pioglitazone "
+    "change diabetesMed readmitted"
+).split()
 
 INTEGER_COLUMNS = (
     "encounter_id",
@@ -50,14 +62,22 @@ class HistoryDataset:
     sha256: str
     rows: pd.DataFrame
     kind: str = "raw"
-    predictions: pd.Series | None = None
+    probabilities: pd.Series | None = None
+    clinician_labels: pd.Series | None = None
+    input_kinds: pd.Series | None = None
     simulated: pd.Series | None = None
     show_actual: bool = False
 
     def __post_init__(self):
-        # Missing predictions/outcomes are never negative flags. State is per session.
-        if self.predictions is None:
-            self.predictions = pd.Series(pd.NA, index=self.rows.index, dtype="boolean")
+        # An unavailable probability/label is never a negative result.
+        if self.probabilities is None:
+            self.probabilities = pd.Series(float("nan"), index=self.rows.index)
+        if self.clinician_labels is None:
+            self.clinician_labels = pd.Series(
+                pd.NA, index=self.rows.index, dtype="boolean"
+            )
+        if self.input_kinds is None:
+            self.input_kinds = pd.Series(self.kind, index=self.rows.index)
         if self.simulated is None:
             self.simulated = pd.Series(False, index=self.rows.index, dtype=bool)
 
@@ -125,7 +145,9 @@ def load_history(path):
             raise ValueError("CSV contains duplicate column names.")
         processed = "readmitted_30d" in header or (
             "age_ordinal" in header
-            and any(column.startswith("race_") for column in header)
+            and any(
+                column.startswith(("race_", "admission_type_")) for column in header
+            )
         )
         if processed:
             if len(header) < 2:

@@ -27,7 +27,7 @@
 # neither laboratory notebook needs to be rerun.
 
 # %%
-ALLOW_FINAL_TEST = False
+ALLOW_FINAL_TEST = True
 print("Final test evaluation enabled:", ALLOW_FINAL_TEST)
 
 # %% [markdown]

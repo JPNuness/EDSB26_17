@@ -20,13 +20,19 @@ from director_dashboard import (
     planning_table_html,
     summary_html,
 )
-from history_data import load_history, replace_history
-from prediction_workflow import generate_batch, predict_unassessed, toggle_actual
+from history_data import replace_history
+from prediction_workflow import (
+    CLINICIAN_DEMO_THRESHOLD,
+    clinician_label,
+    predict_unassessed,
+    toggle_actual,
+)
 from clinician_dashboard import (
     FORM_FIELDS,
     MEDICATION_FIELDS,
     autofill_form,
     build_clinician_form,
+    generate_batch,
     new_draft,
     register_encounter,
     review_form,
@@ -101,7 +107,7 @@ def predict_current(current, metrics, reference, demographic, predictor=None):
             metrics,
             reference,
             demographic,
-            "Simulated predictions saved. Existing predictions retained.",
+            "Saved model probabilities calculated. Existing predictions retained.",
         )
     except Exception as error:
         return failed_operation(
@@ -128,24 +134,28 @@ def generate_incoming(
     metrics,
     reference,
     demographic,
-    source_path=DEFAULT_HISTORY,
-    rng=None,
     predictor=None,
+    rng=None,
 ):
     try:
-        source = load_history(source_path)
-        updated = generate_batch(current, source, size, rng, predictor)
+        updated = generate_batch(current, size, rng=rng, predictor=predictor)
         return render_dashboard(
             updated,
             metrics,
             reference,
             demographic,
-            f"Added {int(size):,} simulated encounters with automatic simulated predictions.",
+            f"Added {int(size):,} synthetic field-combination encounters to the Director "
+            "with saved-model probabilities. Actual outcomes remain unknown.",
         )
     except Exception as error:
         return failed_operation(
             current, f"Batch generation failed: {error}. Previous session retained."
         )
+
+
+def generate_clinician_batch(size, current, metrics, reference, demographic):
+    rendered = generate_incoming(size, current, metrics, reference, demographic)
+    return (*rendered, rendered[2])
 
 
 def clear_dashboard():
@@ -166,7 +176,7 @@ def fill_clinician_form():
         return (
             draft,
             *[values[column] for column in FORM_FIELDS],
-            "Historical demonstration encounter copied. Review/edit the fields, then Submit. Nothing has been submitted or predicted.",
+            "Synthetic field-combination encounter generated. Review/edit the fields, then Submit. Nothing has been submitted or predicted.",
             gr.update(interactive=True),
         )
     except Exception as error:
@@ -188,13 +198,15 @@ def submit_clinician_form(
         updated, submitted = register_encounter(
             current, draft, dict(zip(FORM_FIELDS, values)), predictor
         )
-        flag = bool(updated.predictions.iloc[-1])
-        result = (
-            "Flagged for early readmission"
-            if flag
-            else "Not flagged for early readmission"
+        probability = float(updated.probabilities.iloc[-1])
+        result = clinician_label(probability)
+        message = (
+            f"Encounter registered. Estimated <30-day readmission probability: "
+            f"**{probability:.2%}**. Demo label: **{result}** "
+            f"(demo cutoff: probability ≥ {CLINICIAN_DEMO_THRESHOLD:.0%}). "
+            "Educational convention, not a clinical recommendation. Actual outcome "
+            "remains unknown. Use Clear Form or Auto-fill for another encounter."
         )
-        message = f"Encounter registered. Simulated result: {result}. Actual outcome remains unknown. Use Clear Form or Auto-fill for another encounter."
         rendered = render_dashboard(
             updated, metrics, reference, demographic, "Clinician demo encounter added."
         )
@@ -217,6 +229,12 @@ def create_app(default_history=DEFAULT_HISTORY):
         **(APPEARANCE if "theme" in inspect.signature(gr.Blocks).parameters else {}),
     ) as demo:
         gr.Markdown("# Diabetes hospital readmission", elem_id="app-heading")
+        gr.Markdown(
+            "**Academic retrospective demo · saved HGB_sigmoid model.** "
+            "Not a medical device or clinical decision-support recommendation. "
+            "Historical probabilities do not guarantee an individual's outcome.",
+            elem_classes="compact-note",
+        )
         history = gr.State(None)
         with gr.Tabs():
             with gr.Tab("Director dashboard"):
@@ -257,7 +275,10 @@ def create_app(default_history=DEFAULT_HISTORY):
                     actual = gr.Button("Actual Readmissions")
                     clear = gr.Button("Clear Dashboard")
                 gr.Markdown(
-                    "**SIMULATED MODEL · classroom demonstration only.** Random flags are not clinically valid predictions or calendar forecasts.",
+                    "**Cohort estimate:** expected <30-day readmissions = sum of model "
+                    "probabilities; expected percentage = 100 × their mean. Expected "
+                    "values may be fractional. These encounter estimates are not "
+                    "calendar forecasts. Historical actual outcomes remain separate.",
                     elem_classes="compact-note",
                 )
                 import_status = gr.Markdown("", elem_classes="compact-note")
@@ -288,9 +309,11 @@ def create_app(default_history=DEFAULT_HISTORY):
                 planning = gr.HTML(planning_table_html(None, reference_date))
                 with gr.Accordion("Simulate Incoming Patients", open=False):
                     gr.Markdown(
-                        "All patient encounters added through this batch test generation "
-                        "are automatically submitted to the prediction model. Their actual "
-                        "readmission outcomes are not yet known.",
+                        "Synthetic encounters combine independently sampled field values "
+                        "from the eligible raw dataset. Derived fields are recomputed. "
+                        "These combinations are not observed patients or clinically validated. "
+                        "Each new encounter is predicted and added to this session; actual "
+                        "outcomes remain unknown. The saved model is never refitted.",
                         elem_classes="compact-note",
                     )
                     with gr.Row():
@@ -309,10 +332,38 @@ def create_app(default_history=DEFAULT_HISTORY):
                         "The raw '<30', '>30' and 'NO' labels are preserved. "
                         "Exact elapsed days, first-ever intake and calendar trends cannot be recovered from this CSV. "
                         "The same-cohort outlook will need one reconciled discharge anchor per patient and a supported timing method. "
-                        "No future patient inflow, beds, staff-hours, treatment effect or model probability is inferred here."
+                        "No future patient inflow, beds, staff-hours or treatment effect is inferred here. "
+                        "The Director sums saved-model probabilities without an individual cutoff. "
+                        "TP + FP counts predicted positives; TP + FN counts actual positives. "
+                        "Expected values cannot force a prediction to equal the unknown actual count. "
+                        "The processed test data was previously exposed in project development; "
+                        "this display is not an untouched final evaluation."
                     )
             with gr.Tab("Clinician dashboard"):
                 clinician = build_clinician_form()
+                if clinician is not None:
+                    with gr.Accordion(
+                        "Generate Synthetic Batch for Director", open=False
+                    ):
+                        gr.Markdown(
+                            "Generate new combinations of observed field values, predict "
+                            "the batch, and add it to the shared Director population. "
+                            "This does not submit or change the single-patient form. "
+                            "Combinations are synthetic and not clinically validated.",
+                            elem_classes="compact-note",
+                        )
+                        with gr.Row():
+                            clinician_batch_size = gr.Number(
+                                value=20,
+                                precision=0,
+                                minimum=1,
+                                maximum=1000,
+                                label="Batch size (encounters)",
+                            )
+                            clinician_generate = gr.Button(
+                                "Generate Batch for Director"
+                            )
+                        clinician_batch_status = gr.Markdown("")
         outputs = [
             history,
             summary,
@@ -326,6 +377,14 @@ def create_app(default_history=DEFAULT_HISTORY):
             demographic_status,
         ]
         if clinician is not None:
+            clinician_generate.click(
+                generate_clinician_batch,
+                inputs=[clinician_batch_size, history, metrics, reference, demographic],
+                outputs=[*outputs, clinician_batch_status],
+                api_name=False,
+                concurrency_id="director_state",
+                concurrency_limit=1,
+            )
             form_inputs = [clinician["fields"][column] for column in FORM_FIELDS]
             form_outputs = [
                 clinician["draft"],
@@ -423,9 +482,7 @@ def create_app(default_history=DEFAULT_HISTORY):
             concurrency_limit=1,
         )
         generate.click(
-            lambda size, current, selected, ref, dimension: generate_incoming(
-                size, current, selected, ref, dimension, source_path=default_history
-            ),
+            generate_incoming,
             inputs=[batch_size, history, metrics, reference, demographic],
             outputs=outputs,
             api_name=False,

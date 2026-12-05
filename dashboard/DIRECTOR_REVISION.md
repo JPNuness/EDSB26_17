@@ -1,5 +1,9 @@
 # Director dashboard revision notes
 
+Historical notes below describe the former random demo. The saved HGB integration
+supersedes those model/input statements as of 2026-12-05; see
+[the current handover](../MODEL_HANDOVER.md) and [dashboard guide](README.md).
+
 ## Clinician extension - 2026-11-29
 
 The application now has two dashboards: Director and Clinician. The worklist

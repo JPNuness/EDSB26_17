@@ -1,6 +1,7 @@
-"""Director plots: population, saved simulated flags, optional observed outcomes.
+"""Director plots: population, saved probabilities, optional observed outcomes.
 
-Every count is encounter-level except the explicitly labelled distinct patients.
+Population and actual counts are encounter-level except labelled distinct patients.
+Expected readmissions are probability sums and may be fractional.
 Scenario dates are display assumptions; no calendar forecast is calculated.
 """
 
@@ -45,7 +46,7 @@ def _bar_figure(labels, series, title, horizontal=False, height=300):
             name=name,
             marker_color=color,
             hovertemplate=(
-                "%{y}<br>Encounters: %{x:,}" if horizontal else "%{x}<br>Count: %{y:,}"
+                "%{y}<br>Value: %{x:,.2f}" if horizontal else "%{x}<br>Value: %{y:,.2f}"
             )
             + "<extra>%{fullData.name}</extra>",
         )
@@ -66,28 +67,35 @@ def _bar_figure(labels, series, title, horizontal=False, height=300):
     category_axis(tickmode="array", tickvals=labels, ticktext=ticks, automargin=True)
     if horizontal:
         figure.update_yaxes(autorange="reversed")
-        figure.update_xaxes(rangemode="tozero", title_text="Encounters")
+        figure.update_xaxes(rangemode="tozero", title_text="Count / expected count")
     else:
-        figure.update_yaxes(rangemode="tozero", title_text="Count")
+        figure.update_yaxes(rangemode="tozero", title_text="Count / expected count")
     return figure
 
 
 def _series(history, groups):
-    """Use population categories for every series, including zero-positive groups."""
+    """Keep expected probability sums separate from observed outcome counts."""
     result = [("Entire population", POPULATION_BLUE, [int(g.sum()) for g in groups])]
-    if history.predictions.notna().any():
+    if history.probabilities.notna().any():
         result.append(
             (
-                "Predicted <30 (simulated)",
+                "Expected <30 (sum of probabilities)",
                 PREDICTED_RED,
-                [int((g & history.predictions.fillna(False)).sum()) for g in groups],
+                [
+                    (
+                        float(history.probabilities.loc[g].sum())
+                        if history.probabilities.loc[g].notna().any()
+                        else None
+                    )
+                    for g in groups
+                ],
             )
         )
     actual = history.actual_early
     if history.show_actual and actual.notna().any():
         result.append(
             (
-                "Actual <30",
+                "Actual <30 (known historical outcomes)",
                 ACTUAL_YELLOW,
                 [int((g & actual.fillna(False)).sum()) for g in groups],
             )
@@ -96,14 +104,41 @@ def _series(history, groups):
 
 
 def coverage_note(history):
-    assessed = int(history.predictions.notna().sum())
-    note = f"Predictions available for {assessed:,} / {len(history.rows):,} encounters (simulated)."
+    estimates = cohort_estimate(history)
+    assessed, total = estimates["assessed"], estimates["encounters"]
+    note = (
+        f"Cohort: {total:,} encounters. Prediction coverage: {assessed:,} / {total:,} "
+        f"({estimates['coverage_percent']:.1f}%)."
+    )
+    if assessed:
+        note += (
+            f" Expected <30-day readmissions: {estimates['expected_count']:.2f}; "
+            f"expected percentage: {estimates['expected_percent']:.2f}% "
+            "among encounters with predictions."
+        )
+        if assessed != total:
+            note += " The unassessed encounters are excluded from these estimates."
+    else:
+        note += " Expected readmissions and percentage unavailable until prediction succeeds."
     if history.show_actual:
         known = int(history.actual_early.notna().sum())
         note += f" Actual outcomes: {known:,} known / {len(history.rows) - known:,} unknown."
         if not known:
             note += " No actual series is available."
     return note
+
+
+def cohort_estimate(history):
+    """Summarize covered encounters using probabilities, without a binary cutoff."""
+    probabilities = history.probabilities.dropna()
+    total, assessed = len(history.rows), len(probabilities)
+    return {
+        "encounters": total,
+        "assessed": assessed,
+        "coverage_percent": 100 * assessed / total if total else 0.0,
+        "expected_count": float(probabilities.sum()) if assessed else None,
+        "expected_percent": 100 * float(probabilities.mean()) if assessed else None,
+    }
 
 
 def summary_html(history):
@@ -156,7 +191,8 @@ def early_readmission_chart(history):
             ["Encounters"], _series(history, [group]), "Early readmission comparison"
         ),
         coverage_note(history)
-        + " Series may overlap; these are not calendar forecast counts.",
+        + " Expected values may be fractional; actual outcomes are displayed separately. "
+        "These are not calendar forecast counts.",
     )
 
 
@@ -173,7 +209,10 @@ def demographics_chart(history, demographic):
             return None, "Medication detail is not present in this CSV."
         labels = [c.removeprefix("demo_medication__") for c in columns]
         groups = [rows[c].eq("1") for c in columns]
-        note = "Medication groups overlap; each bar counts encounters with that medication."
+        note = (
+            "Medication groups overlap. Population and actual bars count encounters; "
+            "expected bars sum probabilities."
+        )
         if rows[columns].isna().any().any():
             note += " Some encounters lack medication detail; counts cover recorded fields only."
     elif demographic == "Lab tests":
@@ -187,7 +226,10 @@ def demographics_chart(history, demographic):
             for value in values.value_counts().index:
                 labels.append(f"{name}: {value}")
                 groups.append(values.eq(value))
-        note = "Each encounter contributes to both lab-test groups."
+        note = (
+            "Each encounter contributes to both lab-test groups. "
+            "Expected bars sum model probabilities."
+        )
     else:
         column = _DEMOGRAPHIC_COLUMNS[demographic]
         if column not in rows:
@@ -200,7 +242,7 @@ def demographics_chart(history, demographic):
                 key=lambda value: float(value) if value != "Unknown" else float("inf"),
             )
         groups = [values.eq(value) for value in labels]
-        note = "Counts are encounters; predicted and actual groups can overlap."
+        note = "Population and actual values count encounters; expected values sum probabilities."
     figure = _bar_figure(
         labels,
         _series(history, groups),
@@ -213,7 +255,7 @@ def demographics_chart(history, demographic):
 
 def forecast_chart(history):
     return None, (
-        "Awaiting model and event-timing outputs for this cohort. Binary simulated flags are not a next-30-days calendar forecast."
+        "No event-timing method is available. Encounter readmission probabilities are not a next-30-days calendar forecast."
         if history is not None
         else "Awaiting CSV and supported model outputs."
     )
@@ -246,7 +288,7 @@ def planning_rows(history, reference):
             [
                 "Next 30 days · same cohort",
                 " → ".join(windows["outlook"]),
-                "Forecast unavailable — model/timing pending",
+                "Calendar forecast unavailable: event timing absent",
             ],
         ],
         columns=["Planning proposal", "Inclusive window", "Volume / readiness"],

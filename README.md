@@ -51,48 +51,94 @@ If your files have different names, use those names instead. If you edit `.env` 
 
 ## Director and Clinician dashboards
 
-From the project root, use the existing environment:
+Use an existing compatible environment from the project root. The model requires
+Python 3.13.9, scikit-learn 1.9.1, pandas 2.3.3 and NumPy 2.3.5, matching the
+recorded artifact versions exactly. The UI dependencies include Gradio 5.50.0
+and Plotly 6.5.0.
+Model and UI dependencies must be available in the **same interpreter**.
+`dashboard/requirements-gradio.txt` contains UI packages only and does not supply
+scikit-learn. No environment was created or packages installed for this revision.
+From the project root with your compatible virtual environment already active:
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe .\dashboard\app.py
+python .\dashboard\app.py
 ```
 
 Open the printed local address (normally http://127.0.0.1:7860); stop with Ctrl+C.
 The dashboard starts empty. Load `test_sample.csv`, then click **Predict Readmission
-in Less Than 30 Days**. Population is blue, simulated predictions red, and
-**Actual Readmissions** optionally reveals known early outcomes in yellow.
-Changing demographics preserves predictions. **Clear Dashboard** resets the session.
+in Less Than 30 Days**. The saved `HGB_sigmoid` bundle at
+`reports/generated/prediction_models/readmission_model.joblib` supplies one
+calibrated probability per encounter. Its fixed trusted path, metadata, recorded
+input fingerprint, package versions and SHA-256 hashes in
+`dashboard/model_manifest.json` are checked before use. Invalid model or input
+contracts fail clearly and retain the prior valid session.
+
+Population is blue; red shows **expected <30-day readmissions**, calculated as
+the sum of probabilities. The expected percentage is `100 × mean(probabilities)`.
+The UI reports cohort size and prediction coverage; partial estimates explicitly
+cover assessed encounters only. Expected counts may be fractional. **Actual
+Readmissions** separately reveals known historical outcomes in yellow; unknown
+outcomes remain unknown. Changing demographics preserves saved probabilities.
+**Clear Dashboard** resets the session.
+
+Supported prediction inputs are the Clinician form's prepared named features,
+the processed one-hot demo schema, and raw source CSVs using existing fixed
+cleaning and feature rules. Named features use the bundle's fitted preprocessor
+once; processed features use verified fitted output names and order without
+another transformation. Unsupported schemas or invalid rows reject the operation.
+See the handover for the exact accepted columns and validation rules.
 
 For simulated intake, clear the dashboard, expand **Simulate Incoming Patients**
 and generate two batches of 20: the population grows to 40 with automatic
-predictions and unknown outcomes. Data and predictions stay in session memory.
-The temporary model draws a random number per encounter and flags draws strictly
-below 0.2; it has no clinical or calendar-forecast validity. The Operational
-Worklist tab has been removed.
+probabilities and unknown outcomes. You can also use **Generate Synthetic Batch
+for Director** in the Clinician dashboard, choose a size and click **Generate Batch
+for Director**; both controls update the same population. The generator independently
+draws each editable form field from the full eligible raw source column, including
+repeated values, retaining its observed marginal frequencies while making new
+combinations across source records. Existing form conversion and feature rules
+recompute derived values. Each synthetic encounter gets new identifiers, and only
+the new encounters are predicted and appended. These unvalidated combinations are
+not observed patients or a representative population, and have no clinical
+plausibility guarantee. Raw data and mappings are required; the processed sample
+is not required for this generator. Randomness generates inputs; the saved model
+remains deterministic for identical features. This simulation is not model
+evaluation. Data and predictions stay in session memory and never overwrite source
+CSVs.
 
 For the clinician demonstration:
 
 1. Clear the Director Dashboard, then open **Clinician dashboard**.
-2. Click **Auto-fill Patient Information** to copy one eligible historical
-   encounter into an editable form. Auto-fill does not submit or predict.
+2. Click **Auto-fill Patient Information** to generate a new combination of observed
+   field values in an editable form with new demo identifiers, using the same
+   generator as batch intake. Auto-fill does not submit or predict; the actual
+   outcome remains unknown.
 3. Expand the administrative/clinical sections, optionally edit fields, and
    click **Review Encounter**, then **Submit Patient Encounter**.
-4. Return to the Director: the new encounter is blue and its simulated early
-   flag appears in red if positive. Its actual outcome is unknown; it adds no yellow.
+4. Submission displays the estimated probability and a demo label: **Likely to
+   return within 30 days** at probability `>= 0.80`, otherwise **Unlikely to return
+   within 30 days**. The named `CLINICIAN_DEMO_THRESHOLD` setting means at least
+   **80%**, following the explicit main rule in the integration request. It is an
+   educational convention, not a clinically validated cutoff. The saved cohort
+   top-10% capacity policy is not a single-patient threshold.
 5. Use **Clear Form** or Auto-fill to start a second encounter and submit again.
    Both encounters accumulate. Clear Form never clears the Director population.
 
-The form reuses the original category mappings and the project's fixed cleaning
-and feature rules. No fitted scaler/encoder artifact is available, so these new
-clinical inputs remain unscaled named features for the existing random model.
-No preprocessing or model is fitted during registration. Real-model integration
-must supply the fitted transformation for this input boundary.
+The submitted encounter also contributes its probability to the Director estimate.
+Its actual outcome remains unknown, including after historical outcomes are
+revealed. Drafts, duplicate-ID checks and atomic session updates are preserved.
+The form reuses the original category mappings and fixed feature rules; the saved
+preprocessor, estimator and sigmoid calibrator are used without fitting.
+
+This is an academic retrospective demonstration, not a medical device or clinical
+decision-support recommendation. Encounter probabilities are not calendar forecasts
+or guarantees of individual outcomes. The test data was previously exposed in
+project development and is not an untouched final evaluation. This integration
+retrained no model and performed no test-set evaluation.
 
 Run the acceptance checks with:
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s dashboard -p "test_*.py" -v
+python -m unittest discover -s dashboard -p "test_*.py" -v
 ```
 
 See [dashboard instructions](dashboard/README.md) and
