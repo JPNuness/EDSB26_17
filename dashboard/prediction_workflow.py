@@ -11,22 +11,22 @@ import numpy as np
 
 from history_data import HistoryDataset
 import predict_model
-
-# Educational single-encounter convention, not a clinically validated cutoff.
-CLINICIAN_DEMO_THRESHOLD = 0.80
+from src.follow_up import apply_follow_up_policy
 
 
-def clinician_label(probability: float) -> str:
-    if (
-        isinstance(probability, (bool, np.bool_))
-        or not np.isfinite(probability)
-        or not 0 <= probability <= 1
-    ):
-        raise ValueError("A finite model probability from 0 to 1 is required.")
+def follow_up_list(history):
+    """Select the current cohort using saved probabilities only; never predict."""
+    if history is None or history.rows.empty:
+        raise ValueError("The cohort is empty. Load or add encounters first.")
+    missing = int(history.probabilities.isna().sum())
+    if missing:
+        raise ValueError(
+            f"{missing:,} of {len(history.rows):,} encounters have no score. "
+            "Score the complete cohort using the Director's Predict button first."
+        )
+    results = apply_follow_up_policy(history.rows, history.probabilities)
     return (
-        "Likely to return within 30 days"
-        if probability >= CLINICIAN_DEMO_THRESHOLD
-        else "Unlikely to return within 30 days"
+        results.loc[results.follow_up].sort_values("risk_rank").reset_index(drop=True)
     )
 
 
@@ -111,13 +111,6 @@ def add_incoming(
     new = HistoryDataset(source, "", rows, kind)
     new = replace(new, simulated=pd.Series(True, index=rows.index))
     new = predict_unassessed(new, predictor)
-    if kind == "prepared":
-        new = replace(
-            new,
-            clinician_labels=(new.probabilities >= CLINICIAN_DEMO_THRESHOLD).astype(
-                "boolean"
-            ),
-        )
     if current is None:
         return new
     return HistoryDataset(
@@ -130,7 +123,6 @@ def add_incoming(
         rows=pd.concat([current.rows, new.rows]),
         kind=current.kind if current.kind == new.kind else "mixed",
         probabilities=pd.concat([current.probabilities, new.probabilities]),
-        clinician_labels=pd.concat([current.clinician_labels, new.clinician_labels]),
         input_kinds=pd.concat([current.input_kinds, new.input_kinds]),
         simulated=pd.concat([current.simulated, new.simulated]),
         show_actual=current.show_actual,

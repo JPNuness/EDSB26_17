@@ -1,6 +1,6 @@
 # Saved-model dashboard handover
 
-Updated 2026-12-05. Gradio now uses the saved **HGB_sigmoid** bundle for both
+Updated 2026-12-06. Gradio uses the saved **HGB_sigmoid** bundle for both
 dashboards. The random predictor has been replaced. This is an academic,
 retrospective demonstration, not a medical device or clinical recommendation.
 
@@ -128,18 +128,15 @@ with the unassessed remainder excluded. No probabilities means unavailable
 estimates, not zero risk. No individual cutoff or top-10% rule enters this
 calculation. Expected and observed bars can overlap and must not be added.
 
-The Clinician displays the submitted encounter's probability plus
-`prediction_workflow.CLINICIAN_DEMO_THRESHOLD = 0.80`:
-
-- `p >= 0.80`: **Likely to return within 30 days**.
-- `p < 0.80`: **Unlikely to return within 30 days**.
-
-This means **at least 80% model probability**, not 50%. The request contained
-conflicting 0.50 wording; implementation follows its main 0.80 rule. This is an
-educational classification convention, not a clinically validated cutoff or a
-recommendation. It cannot guarantee an individual's outcome. The saved top-10%
-policy ranks a defined cohort to meet capacity; it cannot classify a single patient
-without a reference cohort. The old RF's 0.15 threshold is unrelated and is unused.
+The Clinician displays the submitted encounter's estimated probability as a
+percentage. **Generate follow-up list** separately ranks the entire shared cohort
+using saved probabilities descending, then numeric encounter ID ascending. All
+encounters must be scored before generation. The shared
+`src.follow_up.apply_follow_up_policy` and `FOLLOW_UP_CAPACITY = 0.10` are used by
+both the notebook and dashboard, selecting exactly `ceil(0.10 * N)` encounters.
+The notebook retains its output columns and original row order. The list reports
+cohort size, selection count, rank, encounter ID and estimated risk. This capacity
+exercise cannot guarantee outcomes or establish a benefit from follow-up.
 
 `TP + FP` counts predicted positives; `TP + FN` counts actual positives. Neither is
 the Director's probability sum. Predictions cannot force equality with the unknown
@@ -147,13 +144,18 @@ actual count without using outcomes.
 
 ## State and operating safeguards
 
-`HistoryDataset.probabilities` is separate from nullable `clinician_labels` and
-historical actual outcomes. Each row retains its input kind, including after
+`HistoryDataset.probabilities` is separate from historical actual outcomes. The
+individual classification rule and stored binary labels have been removed. Each
+row retains its input kind, including after
 mixed-schema appends. `predict_unassessed` predicts only missing results.
 `add_incoming` checks unique nonempty IDs, strips outcomes, predicts the new rows,
 then appends atomically. Invalid prediction or rendering preserves previous session
 state and the editable draft. Review, demographic changes and actual-outcome
 display never call the estimator. Imports replace state; no CSV is rewritten.
+Successful cohort additions, replacements/reloads, scoring and resets clear the
+displayed follow-up list. Generate it again for the updated fully scored cohort.
+Failed operations, Clear Form and display-only changes preserve the list. New
+synthetic encounter IDs use decimal UUIDs for exact numeric tie-breaking.
 
 Auto-fill and incoming batches share a synthetic-input generator. Each editable
 form field is drawn independently from the full eligible raw source column,
@@ -215,16 +217,20 @@ python -c "import sys; sys.path.insert(0, 'dashboard'); import predict_model; b 
 Get-FileHash .\reports\generated\prediction_models\readmission_model.joblib -Algorithm SHA256
 ```
 
-The focused `unittest` suite uses small contract fixtures, not test-set metrics.
+The focused `unittest` suite uses contract fixtures and the 1,000-row sample
+inference/ranking workflow, not test-set metrics.
 This checkout initially contained no test files; no testing dependency was added.
 Black is available; no configured type checker was found.
 
-Verification for the current integration: **27 tests passed**, including a fresh-process
-artifact load, three-path probability equivalence, integrity/version failures,
-the 0.80 boundary, Director formulas, atomic failures and a Clinician callback
-using the real saved model, independent field generation and synthetic batch
-append behavior. Gradio built both dashboards successfully. No interactive browser
-inspection is claimed.
+The suite covers a fresh-process artifact load, three-path probability equivalence,
+integrity/version failures, ceiling capacity, numeric ties, notebook output
+compatibility, Director formulas, atomic failures, missing-score messages and
+follow-up list invalidation. It also checks real-model Clinician submissions,
+independent field generation and synthetic batch appends. On 2026-12-06 all
+**34 tests passed**, along with Black's formatting check. Live Gradio verification
+confirmed the unscored-cohort message, the 100-of-1,000 follow-up list, the form's
+risk percentage and list invalidation after submission. SHA-256 checks confirmed
+that the model, policies, evaluation artifacts, manifest and sample were unchanged.
 
 Verification used the environment identified from the user's running app process:
 `C:/Workstation/EDSA/Data BootCamp/EDSB26_17 - Copy/.venv/Scripts/python.exe`.

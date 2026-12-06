@@ -1,7 +1,7 @@
 """Deterministic inference from the fixed, trusted HGB sigmoid artifact.
 
 No fitting, threshold selection or source-data writes belong here. ``predict``
-returns probabilities; educational classification is a separate application rule.
+returns probabilities; cohort follow-up ranking is a separate application rule.
 """
 
 from functools import lru_cache
@@ -24,6 +24,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 from src import config
 from src.dataset import add_features, clean_data, read_id_mappings
+from src.follow_up import FOLLOW_UP_CAPACITY
 
 MODEL_DIR = PROJECT_ROOT / "reports/generated/prediction_models"
 MANIFEST_PATH = Path(__file__).with_name("model_manifest.json")
@@ -220,7 +221,7 @@ def load_model() -> dict[str, Any]:
         or clinician.get("model_name") != metadata["model_name"]
         or clinician.get("shared_model_file") != ARTIFACT_PATH.name
         or clinician.get("method") != "top_fraction_by_risk"
-        or clinician.get("follow_up_capacity") != 0.1
+        or clinician.get("follow_up_capacity") != FOLLOW_UP_CAPACITY
         or clinician.get("classification_threshold") is not None
         or clinician.get("input_fingerprint") != metadata["input_fingerprint"]
     ):

@@ -23,7 +23,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from src import config
 from src.dataset import add_features, clean_data, map_idc_9_to_band, read_id_mappings
 from src.features import make_features
-from prediction_workflow import CLINICIAN_DEMO_THRESHOLD, add_incoming
+from prediction_workflow import add_incoming
 
 CONSTANT_MEDICATIONS = ("examide", "citoglipton")
 MEDICATION_FIELDS = tuple(
@@ -70,7 +70,8 @@ COUNT_LABELS = {
 def new_draft():
     token = uuid4().hex
     return {
-        "encounter_id": f"sim-form-e-{token}",
+        # Decimal UUID keeps unique demo IDs compatible with numeric tie-breaking.
+        "encounter_id": str(int(token, 16)),
         "patient_nbr": f"sim-form-p-{token}",
         "submitted": False,
     }
@@ -354,11 +355,8 @@ def build_clinician_form():
         "clinical decision-support recommendation."
     )
     gr.Markdown(
-        f"**Educational classification convention:** probability at least "
-        f"{CLINICIAN_DEMO_THRESHOLD:.0%} is labelled ‘Likely to return within 30 days’; "
-        "lower probabilities are labelled ‘Unlikely to return within 30 days’. "
-        "This cutoff is a demo setting and has not been clinically validated. "
-        "The cohort top-10% capacity policy does not classify an individual encounter. "
+        "Submission displays the encounter's estimated risk percentage. "
+        "Generate the separate cohort follow-up list to allocate demo capacity. "
         "An individual's outcome remains unknown after prediction.",
         elem_classes="compact-note",
     )

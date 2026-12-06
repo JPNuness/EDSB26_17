@@ -114,14 +114,16 @@ For the clinician demonstration:
    outcome remains unknown.
 3. Expand the administrative/clinical sections, optionally edit fields, and
    click **Review Encounter**, then **Submit Patient Encounter**.
-4. Submission displays the estimated probability and a demo label: **Likely to
-   return within 30 days** at probability `>= 0.80`, otherwise **Unlikely to return
-   within 30 days**. The named `CLINICIAN_DEMO_THRESHOLD` setting means at least
-   **80%**, following the explicit main rule in the integration request. It is an
-   educational convention, not a clinically validated cutoff. The saved cohort
-   top-10% capacity policy is not a single-patient threshold.
+4. Submission saves and displays the encounter's estimated <30-day readmission
+   probability as a percentage.
 5. Use **Clear Form** or Auto-fill to start a second encounter and submit again.
    Both encounters accumulate. Clear Form never clears the Director population.
+6. To demonstrate cohort follow-up, load and score `test_sample.csv` in Director,
+   then click **Generate follow-up list** in Clinician. Exactly 100 of the 1,000
+   encounters are selected. The shared policy selects `ceil(0.10 * N)`, ordered by
+   descending probability with numeric encounter ID ascending for ties. Every
+   encounter must have a saved score. Adding encounters, replacing/reloading the
+   cohort or clearing the dashboard clears the list; regenerate it after updates.
 
 The submitted encounter also contributes its probability to the Director estimate.
 Its actual outcome remains unknown, including after historical outcomes are

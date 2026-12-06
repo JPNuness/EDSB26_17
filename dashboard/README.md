@@ -1,6 +1,6 @@
 # Director and Clinician academic demonstration
 
-Updated 2026-12-05. Gradio, pandas and Plotly remain in use. Both dashboards share
+Updated 2026-12-06. Gradio, pandas and Plotly remain in use. Both dashboards share
 one browser session's encounter population, probabilities and outcome visibility.
 The saved `HGB_sigmoid` model replaces the temporary random predictor. No model
 was retrained and no test-set evaluation was performed for this integration.
@@ -49,8 +49,8 @@ validation rules. Unsupported schemas, invalid numeric values, missing required
 features, invalid categories or excluded encounters reject the prediction with a
 useful error. The app never drops or reorders invalid rows to produce a partial
 success. Valid probabilities are finite values in `[0, 1]`, with the original
-index, order and row count. Probabilities and Clinician binary labels are stored
-separately. Target, identity, display metadata and previous-output fields never
+index, order and row count. Only probabilities are stored; the follow-up list is
+generated separately for the current cohort. Target, identity, display metadata and previous-output fields never
 enter model features.
 
 Named categorical values must be present. Explicit fitted Unknown/Missing levels
@@ -84,8 +84,8 @@ For the `N` encounters with probabilities, expected <30-day readmissions are
 `sum(probabilities)` and the expected percentage is `100 * mean(probabilities)`.
 The UI reports the loaded cohort size and prediction coverage. If some encounters
 are still unassessed, estimates explicitly cover assessed encounters only. Expected
-counts may be fractional. Neither the Clinician threshold nor the saved cohort
-capacity policy is used in this calculation.
+counts may be fractional. The Clinician cohort capacity policy is separate from
+this calculation.
 
 Blue counts the population, red sums probabilities, and yellow counts known
 observed early outcomes. These measures must not be added. Actual outcomes do not
@@ -139,21 +139,37 @@ evaluation and supplies no new validation evidence.
 2. Review or edit the fields. **Review Encounter** validates the values without
    calling the model. Diagnosis dropdowns show the source ICD-9 code and project
    group; blanks differ from explicit Unknown or Not measured values.
-3. Click **Submit Patient Encounter**. The UI displays the estimated probability
-   and one educational label: **Likely to return within 30 days** at probability
-   `>= 0.80`, otherwise **Unlikely to return within 30 days**.
+3. Click **Submit Patient Encounter**. The UI saves the encounter's score and
+   displays its estimated <30-day readmission probability as a percentage.
 4. Switch to Director to see the encounter in the population and its probability
    included in the expected readmission sum. Its actual outcome remains unknown.
 5. Use **Clear Form** or Auto-fill for a new draft. Successful submissions disable
    the Submit button; duplicate encounter IDs are rejected on the server.
 
-`CLINICIAN_DEMO_THRESHOLD = 0.80` is the explicit named setting in
-`prediction_workflow.py`: it means probability at least **80%**. This follows the
-main threshold rule in the integration request; its references to 50% were
-inconsistent with that rule. The setting is an educational classification
-convention, without clinical validation. The saved Clinician `top_fraction_by_risk`
-policy selects 10% of a defined cohort for a capacity exercise; it is not an
-individual threshold. The old Random Forest's 0.15 setting is not used.
+## Cohort follow-up demonstration
+
+1. In Director, load **test_sample.csv** and click **Predict Readmission in Less
+   Than 30 Days** to score all 1,000 encounters.
+2. Open **Clinician dashboard** and click **Generate follow-up list**. The status
+   reports a cohort size of **1,000** and **100** selected encounters. The table
+   shows rank, encounter ID and estimated risk percentage, highest risk first.
+3. Ties use **numeric encounter ID ascending**. The shared
+   `src/follow_up.py:apply_follow_up_policy` selects exactly `ceil(0.10 * N)`;
+   for example, 11 encounters select 2. `FOLLOW_UP_CAPACITY` in that module is the
+   single capacity definition used by the notebook and app. The notebook keeps
+   its existing output columns and original row order.
+4. An empty cohort or any missing score blocks generation with a clear message.
+   Use Director's Predict button to complete scoring. Generating the list reads
+   saved probabilities and encounter IDs; it never calls the model or uses outcomes.
+5. Adding encounters by form or either batch control, replacing/reloading a CSV,
+   or clearing the dashboard clears the displayed list. Regenerate it for the
+   updated full cohort. CSV replacement can also remove encounters. Clear Form,
+   demographic changes and actual-outcome visibility preserve the list. Failed
+   operations preserve the previous valid session and list.
+
+This is the notebook's illustrative capacity policy, not an individual risk
+cutoff or evidence that follow-up prevents readmission. New synthetic encounter
+IDs are decimal UUIDs, allowing numeric tie-breaking without altering features.
 
 Clear Form resets only draft inputs and feedback. Director Clear Dashboard resets
 the population; start a new draft before submitting again. Imports replace the
@@ -196,7 +212,8 @@ combinations; it does not supply missing source data. Processed files without
 | `history_data.py` | Read-only CSV import, hidden outcomes and per-session values |
 | `predict_model.py` | Trusted artifact loading, schema adapters and aligned probability inference |
 | `model_manifest.json` | Fixed artifact integrity and input-contract information |
-| `prediction_workflow.py` | Predict pending encounters, apply the named Clinician convention and append new rows atomically |
+| `prediction_workflow.py` | Predict pending encounters, rank the fully scored shared cohort and append new rows atomically |
+| `../src/follow_up.py` | Shared 10% capacity, numeric tie-breaking and notebook-compatible ranking results |
 | `clinician_dashboard.py` | Shared synthetic field generator, form validation, fixed preparation and registration |
 | `director_dashboard.py` | Population/expected/actual plots, coverage and scenario labels |
 
@@ -207,8 +224,16 @@ python -m unittest discover -s dashboard -p "test_*.py" -v
 ```
 
 These checks exercise artifact compatibility/integrity, aligned probabilities,
-schema equivalence or explicit rejection, input exclusions, the threshold boundary,
+schema equivalence or explicit rejection, input exclusions, ceiling capacity and numeric ties,
 Director formulas, CSV/form validation, duplicate handling, unknown simulated
-outcomes and preservation of prior state on failure. They are integration checks,
+outcomes, follow-up list invalidation, the 100-of-1,000 sample workflow and preservation
+of prior state on failure. They are integration checks,
 not an independent final model evaluation. See the [handover](../MODEL_HANDOVER.md)
 for exact contracts, artifact verification, replacement requirements and rollback.
+
+Verified on 2026-12-06: **34 tests passed**, and Black's formatting check passed.
+The running Gradio app also showed the unscored-cohort message, selected exactly
+100 of 1,000 scored sample encounters, displayed a submitted encounter's risk
+percentage and cleared the list when that submission increased the cohort to
+1,001. Saved model, policies, evaluation files, manifest and sample hashes were
+unchanged. Prediction notebooks and final-test evaluation were not executed.

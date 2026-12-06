@@ -24,8 +24,8 @@
 #
 # Run `Pred_Model_Director.ipynb` first to create the saved model. This notebook
 # runs independently in a fresh kernel, loads one model, and performs no fitting,
-# model comparisons or threshold experiments. It prepares the prediction contract
-# for later dashboard work without implementing that integration.
+# model comparisons or threshold experiments. It shares the fixed ranking policy
+# with the live dashboard through `src.follow_up`.
 
 # %%
 ALLOW_FINAL_TEST = True
@@ -80,6 +80,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from src import config
 from src.dataset import add_features, assign_split, clean_data, read_raw_data
+from src.follow_up import FOLLOW_UP_CAPACITY, apply_follow_up_policy
 
 OUTPUT_DIR = config.GENERATED / "prediction_models"
 MODEL_FILE = OUTPUT_DIR / "readmission_model.joblib"
@@ -119,7 +120,6 @@ preprocessor, model, calibrator = (
     bundle["calibrator"],
 )
 thread_limits = threadpool_limits(limits=2)
-FOLLOW_UP_CAPACITY = 0.10
 print(
     "Using saved", metadata["model_name"], "with follow-up capacity", FOLLOW_UP_CAPACITY
 )
@@ -155,22 +155,6 @@ def predict_risk(encounters):
         and ((0 <= probabilities) & (probabilities <= 1)).all()
     )
     return probabilities
-
-
-def apply_follow_up_policy(encounters, probabilities):
-    assert len(encounters) > 0 and encounters.encounter_id.is_unique
-    results = encounters[["encounter_id", "patient_nbr"]].reset_index(drop=True).copy()
-    results["readmission_probability"] = probabilities
-    ranking = results.sort_values(
-        ["readmission_probability", "encounter_id"], ascending=[False, True]
-    )
-    results["risk_rank"] = pd.Series(
-        np.arange(1, len(results) + 1), index=ranking.index
-    )
-    results["follow_up"] = results.risk_rank <= int(
-        np.ceil(FOLLOW_UP_CAPACITY * len(results))
-    )
-    return results
 
 
 validation_probabilities = predict_risk(validation)

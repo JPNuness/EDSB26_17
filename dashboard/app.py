@@ -22,11 +22,11 @@ from director_dashboard import (
 )
 from history_data import replace_history
 from prediction_workflow import (
-    CLINICIAN_DEMO_THRESHOLD,
-    clinician_label,
+    follow_up_list,
     predict_unassessed,
     toggle_actual,
 )
+from src.follow_up import FOLLOW_UP_CAPACITY
 from clinician_dashboard import (
     FORM_FIELDS,
     MEDICATION_FIELDS,
@@ -62,7 +62,9 @@ APPEARANCE = {
 }
 
 
-def render_dashboard(history, metrics, reference, demographic, message=""):
+def render_dashboard(
+    history, metrics, reference, demographic, message="", clear_follow_up=True
+):
     """Render saved state; rendering never calls the prediction model."""
     chart, chart_status = bulk_chart(history, metrics)
     early_chart, early_status = early_readmission_chart(history)
@@ -78,12 +80,42 @@ def render_dashboard(history, metrics, reference, demographic, message=""):
         planning_table_html(history, reference),
         demographic_plot,
         demographic_status,
+        (
+            f"Cohort size: {len(history.rows) if history is not None else 0:,}. "
+            "Follow-up list cleared. Generate it again for the current cohort."
+            if clear_follow_up
+            else gr.skip()
+        ),
+        [] if clear_follow_up else gr.skip(),
     )
 
 
 def failed_operation(current, message):
     # Preserve every valid view and its state if loading, prediction or rendering fails.
-    return (current, gr.skip(), message, *[gr.skip() for _ in range(7)])
+    return (current, gr.skip(), message, *[gr.skip() for _ in range(9)])
+
+
+def generate_follow_up_list(current):
+    """Present the saved-score ranking without modifying the shared population."""
+    total = len(current.rows) if current is not None else 0
+    try:
+        selected = follow_up_list(current)
+        table = [
+            [
+                int(row.risk_rank),
+                str(row.encounter_id),
+                f"{row.readmission_probability:.2%}",
+            ]
+            for row in selected.itertuples()
+        ]
+        return (
+            f"Cohort size: {total:,}. Selected for follow-up: {len(selected):,} "
+            f"(ceiling of {FOLLOW_UP_CAPACITY:.0%} capacity). "
+            "Ranked by estimated risk descending, then numeric encounter ID ascending.",
+            table,
+        )
+    except ValueError as error:
+        return f"Cohort size: {total:,}. Follow-up list unavailable: {error}", []
 
 
 def refresh_history(
@@ -92,7 +124,14 @@ def refresh_history(
     try:
         planning_rows(current, reference)
         history, message = replace_history(path, current)
-        return render_dashboard(history, metrics, reference, demographic, message)
+        return render_dashboard(
+            history,
+            metrics,
+            reference,
+            demographic,
+            message,
+            clear_follow_up=history is not current,
+        )
     except Exception as error:
         return failed_operation(
             current, f"Import failed: {error}. Previous session retained."
@@ -123,7 +162,9 @@ def toggle_actual_current(current, metrics, reference, demographic):
             if updated.show_actual
             else "Actual outcomes hidden."
         )
-        return render_dashboard(updated, metrics, reference, demographic, message)
+        return render_dashboard(
+            updated, metrics, reference, demographic, message, clear_follow_up=False
+        )
     except Exception as error:
         return failed_operation(current, f"Display unchanged: {error}")
 
@@ -160,7 +201,22 @@ def generate_clinician_batch(size, current, metrics, reference, demographic):
 
 def clear_dashboard():
     # Clear even if the reference-date field currently contains invalid text.
-    return (None, summary_html(None), "", None, "", None, "", "", None, "", None, "")
+    return (
+        None,
+        summary_html(None),
+        "",
+        None,
+        "",
+        None,
+        "",
+        "",
+        None,
+        "",
+        "Cohort size: 0. Load or add encounters before generating a follow-up list.",
+        [],
+        None,
+        "",
+    )
 
 
 def change_reference(history, reference):
@@ -199,12 +255,9 @@ def submit_clinician_form(
             current, draft, dict(zip(FORM_FIELDS, values)), predictor
         )
         probability = float(updated.probabilities.iloc[-1])
-        result = clinician_label(probability)
         message = (
             f"Encounter registered. Estimated <30-day readmission probability: "
-            f"**{probability:.2%}**. Demo label: **{result}** "
-            f"(demo cutoff: probability ≥ {CLINICIAN_DEMO_THRESHOLD:.0%}). "
-            "Educational convention, not a clinical recommendation. Actual outcome "
+            f"**{probability:.2%}**. Actual outcome "
             "remains unknown. Use Clear Form or Auto-fill for another encounter."
         )
         rendered = render_dashboard(
@@ -340,6 +393,27 @@ def create_app(default_history=DEFAULT_HISTORY):
                         "this display is not an untouched final evaluation."
                     )
             with gr.Tab("Clinician dashboard"):
+                gr.Markdown(
+                    "## Cohort follow-up list\n"
+                    f"Select the highest-risk {FOLLOW_UP_CAPACITY:.0%} of the full shared "
+                    "dashboard cohort, rounded up. Score every encounter using the "
+                    "Director's Predict button first. This is a demo capacity policy; "
+                    "follow-up benefit has not been established.",
+                    elem_classes="compact-note",
+                )
+                follow_up_button = gr.Button(
+                    "Generate follow-up list", variant="primary"
+                )
+                follow_up_status = gr.Markdown(
+                    "Cohort size: 0. Load or add encounters before generating a follow-up list."
+                )
+                follow_up_table = gr.Dataframe(
+                    headers=["Rank", "Encounter ID", "Estimated risk"],
+                    datatype=["number", "str", "str"],
+                    value=[],
+                    interactive=False,
+                    label="Selected encounters · estimated <30-day readmission risk",
+                )
                 clinician = build_clinician_form()
                 if clinician is not None:
                     with gr.Accordion(
@@ -375,7 +449,17 @@ def create_app(default_history=DEFAULT_HISTORY):
             planning,
             demographic_plot,
             demographic_status,
+            follow_up_status,
+            follow_up_table,
         ]
+        follow_up_button.click(
+            generate_follow_up_list,
+            inputs=history,
+            outputs=[follow_up_status, follow_up_table],
+            api_name=False,
+            concurrency_id="director_state",
+            concurrency_limit=1,
+        )
         if clinician is not None:
             clinician_generate.click(
                 generate_clinician_batch,

@@ -63,19 +63,14 @@ class HistoryDataset:
     rows: pd.DataFrame
     kind: str = "raw"
     probabilities: pd.Series | None = None
-    clinician_labels: pd.Series | None = None
     input_kinds: pd.Series | None = None
     simulated: pd.Series | None = None
     show_actual: bool = False
 
     def __post_init__(self):
-        # An unavailable probability/label is never a negative result.
+        # An unavailable probability is never a negative result.
         if self.probabilities is None:
             self.probabilities = pd.Series(float("nan"), index=self.rows.index)
-        if self.clinician_labels is None:
-            self.clinician_labels = pd.Series(
-                pd.NA, index=self.rows.index, dtype="boolean"
-            )
         if self.input_kinds is None:
             self.input_kinds = pd.Series(self.kind, index=self.rows.index)
         if self.simulated is None:
